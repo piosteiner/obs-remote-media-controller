@@ -8,6 +8,8 @@ import { imagesAPI, slotsAPI } from '../services/api'
 import useStore from '../store'
 import useToastStore from '../store/toast'
 
+const QUICK_SLOTS = 20
+
 const ACCEPTED_TYPES = ['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp']
 const MAX_UPLOAD_SIZE = 10 * 1024 * 1024 // Matches backend and nginx limit
 const UPLOAD_CONCURRENCY = 3
@@ -46,6 +48,10 @@ function Library() {
   const [showAssignModal, setShowAssignModal] = useState(false)
   const [selectedImage, setSelectedImage] = useState(null)
   const [slotNumber, setSlotNumber] = useState('')
+  // optional: also put the image into one of the slot's quick images (1–20); then "show now" is a choice
+  const [quickNumber, setQuickNumber] = useState('')
+  const [showNow, setShowNow] = useState(true)
+  const [slotQuick, setSlotQuick] = useState([]) // the chosen slot's quick images, to name what would be replaced
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
   const [imageToDelete, setImageToDelete] = useState(null)
   const [showRenameModal, setShowRenameModal] = useState(false)
@@ -389,25 +395,57 @@ function Library() {
     }
   }
 
+  const closeAssign = () => {
+    setShowAssignModal(false)
+    setSelectedImage(null)
+    setSlotNumber('')
+    setQuickNumber('')
+    setShowNow(true)
+  }
+
   const handleAssignToSlot = async (image) => {
     setSelectedImage(image)
     setSlotNumber('')
+    setQuickNumber('')
+    setShowNow(true)
     setShowAssignModal(true)
   }
+
+  // the chosen slot's quick images (what a quick number would replace)
+  useEffect(() => {
+    const n = Number(slotNumber)
+    if (!showAssignModal || !Number.isInteger(n) || n < 1) { setSlotQuick([]); return }
+    let gone = false
+    const t = setTimeout(() => {
+      slotsAPI.get(n).then((r) => { if (!gone) setSlotQuick(r.data?.quick || []) }).catch(() => { if (!gone) setSlotQuick([]) })
+    }, 200)
+    return () => { gone = true; clearTimeout(t) }
+  }, [slotNumber, showAssignModal])
 
   const submitAssignToSlot = async (e) => {
     e.preventDefault()
     if (!slotNumber || !selectedImage) return
+    const q = quickNumber ? Number(quickNumber) - 1 : -1
+    const show = q < 0 || showNow
 
     try {
-      await slotsAPI.update(slotNumber, {
-        imageId: selectedImage.id,
-        imageUrl: selectedImage.url
-      })
-      useToastStore.getState().success(`Image assigned to Slot ${slotNumber}`)
-      setShowAssignModal(false)
-      setSelectedImage(null)
-      setSlotNumber('')
+      const body = {}
+      if (show) Object.assign(body, { imageId: selectedImage.id, imageUrl: selectedImage.url })
+      if (q >= 0) {
+        // the slot's quick images as they are now, with this one in place q
+        const current = (await slotsAPI.get(slotNumber)).data?.quick || []
+        body.quick = Array.from({ length: QUICK_SLOTS }, (_, i) => (i === q ? {
+          url: selectedImage.url,
+          imageId: selectedImage.id ?? null,
+          thumbnailUrl: selectedImage.thumbnailUrl || null,
+          name: selectedImage.originalName || selectedImage.filename || null,
+        } : current[i] || null))
+      }
+      await slotsAPI.update(slotNumber, body)
+      useToastStore.getState().success(q < 0
+        ? `Image assigned to Slot ${slotNumber}`
+        : `Image put into quick image ${q + 1} of Slot ${slotNumber}${show ? ' and shown' : ''}`)
+      closeAssign()
     } catch (error) {
       console.error('Failed to assign image:', error)
       useToastStore.getState().error('Failed to assign image to slot')
@@ -720,11 +758,7 @@ function Library() {
       {/* Assign to Slot Modal */}
       <Modal
         isOpen={showAssignModal}
-        onClose={() => {
-          setShowAssignModal(false)
-          setSelectedImage(null)
-          setSlotNumber('')
-        }}
+        onClose={closeAssign}
         title="Assign to Slot"
       >
         <form onSubmit={submitAssignToSlot} className="space-y-4">
@@ -743,6 +777,31 @@ function Library() {
               autoFocus
               required
             />
+          </div>
+
+          <div>
+            <label htmlFor="quickNumber" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              Quick image <span className="font-normal text-gray-500 dark:text-gray-400">(optional)</span>
+            </label>
+            <select
+              id="quickNumber"
+              value={quickNumber}
+              onChange={(e) => setQuickNumber(e.target.value)}
+              className="w-full px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
+            >
+              <option value="">None — only show it in the slot</option>
+              {Array.from({ length: QUICK_SLOTS }, (_, i) => (
+                <option key={i} value={i + 1}>
+                  {i + 1}{slotQuick[i] ? ` — replaces ${slotQuick[i].name || 'an image'}` : ' — empty'}
+                </option>
+              ))}
+            </select>
+            {quickNumber && (
+              <label className="mt-2 flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                <input type="checkbox" checked={showNow} onChange={(e) => setShowNow(e.target.checked)} className="rounded" />
+                Also show it in the slot now
+              </label>
+            )}
           </div>
 
           {selectedImage && (
@@ -777,11 +836,7 @@ function Library() {
           <div className="flex justify-end space-x-3">
             <button
               type="button"
-              onClick={() => {
-                setShowAssignModal(false)
-                setSelectedImage(null)
-                setSlotNumber('')
-              }}
+              onClick={closeAssign}
               className="px-4 py-2 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg font-medium transition-colors"
             >
               Cancel
@@ -791,7 +846,7 @@ function Library() {
               disabled={!slotNumber}
               className="px-4 py-2 bg-primary-600 text-white rounded-lg font-medium hover:bg-primary-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
-              Assign to Slot
+              {quickNumber ? (showNow ? 'Put in and show' : 'Put in quick image') : 'Assign to Slot'}
             </button>
           </div>
         </form>

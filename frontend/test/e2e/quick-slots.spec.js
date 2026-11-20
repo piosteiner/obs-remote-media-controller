@@ -133,3 +133,26 @@ test('a new rotation suggests 10 seconds; the seconds of a running one change at
   await quickGrid(page, 3).getByRole('button', { name: /Rotate…/ }).click()
   await expect(quickGrid(page, 3).getByLabel('Seconds per image')).toHaveValue('25')
 })
+
+test('from the library: into a slot’s quick image (optional), shown or only prepared', async ({ page, request }) => {
+  await setSlot(request, 5, { quick: [fixture(1)], imageUrl: fixture(1).url })
+  await page.goto('/library')
+  await page.getByRole('img', { name: 'Fixture 2' }).click({ force: true }) // under its "Click to assign" overlay
+  await page.getByLabel('Slot Number').fill('5')
+  await expect(page.getByLabel(/Quick image/).locator('option', { hasText: '1 — replaces Fixture 1' })).toHaveCount(1)
+  await page.getByLabel(/Quick image/).selectOption('3')
+  await page.getByLabel('Also show it in the slot now').uncheck()
+  await page.getByRole('button', { name: 'Put in quick image' }).click()
+  await expect.poll(async () => (await slotOf(request, 5)).quick?.[2]?.url).toBe(fixture(2).url)
+  const slot = await slotOf(request, 5)
+  expect(slot.quick[0].url).toBe(fixture(1).url) // the others kept
+  expect(slot.quick[2]).toMatchObject({ imageId: 1001, name: 'Fixture 2' })
+  expect(slot.imageUrl).toBe(fixture(1).url) // only prepared, not shown
+
+  // without a quick number: shown in the slot, as before
+  await page.getByRole('img', { name: 'Fixture 3' }).click({ force: true }) // under its "Click to assign" overlay
+  await page.getByLabel('Slot Number').fill('5')
+  await page.getByRole('button', { name: 'Assign to Slot' }).click()
+  await expect.poll(async () => (await slotOf(request, 5)).imageUrl).toBe(fixture(3).url)
+  expect((await slotOf(request, 5)).quick[2].url).toBe(fixture(2).url)
+})
