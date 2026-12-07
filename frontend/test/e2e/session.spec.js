@@ -45,7 +45,7 @@ test('keys 1–0 and Shift+1–0 show the quick images of the slot last used; no
   expect((await slotOf(request, 1)).imageUrl).not.toBe(fixture(4).url)
 })
 
-test('an image file dropped onto a quick slot is uploaded to the library and put there', async ({ page, request }) => {
+test('an image file dropped onto a quick slot is uploaded to the Grimoire, kept in the library and put there', async ({ page, request }) => {
   await loggedIn(page)
   await setSlot(request, 3, { quick: [], imageUrl: null, rotation: null })
   await page.goto('/control')
@@ -58,10 +58,14 @@ test('an image file dropped onto a quick slot is uploaded to the library and put
     target.dispatchEvent(new DragEvent('dragover', { dataTransfer: data, bubbles: true, cancelable: true }))
     target.dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true }))
   })
-  await expect(cell(page, 3, 4).locator('img')).toHaveAttribute('src', /\/uploads\/thumb_/)
+  // uploaded to the Grimoire (the stand-in), shown through this server
+  await expect(cell(page, 3, 4).locator('img')).toHaveAttribute('src', /\/api\/adenai-media\/g\d+-small\.png$/)
   await expect(cell(page, 3, 4).getByTestId('quick-name')).toHaveText('dropped-portrait.png')
+  // and shown: the picture loads at once (it counts as in use as soon as it is in the library; lazy: scrolled to)
+  await cell(page, 3, 4).scrollIntoViewIfNeeded()
+  await expect.poll(() => cell(page, 3, 4).locator('img').evaluate((i) => i.complete && i.naturalWidth > 0)).toBe(true)
   const q = (await slotOf(request, 3)).quick[4]
-  expect(q.url).toMatch(/^http:\/\/localhost:3113\/uploads\//)
+  expect(q.url).toMatch(/^http:\/\/localhost:3113\/api\/adenai-media\/g\d+-large\.png$/)
   expect((await (await request.get('http://localhost:3113/api/images')).json()).data.images.some((im) => im.url === q.url)).toBe(true)
 })
 

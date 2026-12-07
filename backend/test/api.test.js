@@ -89,23 +89,16 @@ test('a scene carries the quick images and the rotation, and brings them back', 
   assert.equal(slot.rotation.active, true);
 });
 
-test('an uploaded image is stored with a thumbnail, served, listed, and deleted with its files', async () => {
+test('the Grimoire away: an upload fails, and nothing is kept only here', async () => {
   const png = await sharp({ create: { width: 800, height: 600, channels: 3, background: '#7a3' } }).png().toBuffer();
   const form = new FormData();
   form.append('image', new Blob([png], { type: 'image/png' }), 'test.png');
+  const before = (await server.api('GET', '/images')).body.data.images.length;
   const up = await server.api('POST', '/images/upload', form);
-  assert.equal(up.status, 201, JSON.stringify(up.body));
-  const image = up.body.data;
-  assert.ok(image.url.startsWith(`${server.url}/uploads/`));
-  assert.ok(image.thumbnailUrl);
-  assert.equal((await fetch(image.url)).status, 200);
-  assert.equal((await fetch(image.thumbnailUrl)).status, 200);
-  const files = fs.readdirSync(server.uploadsDir);
-  assert.ok(files.length >= 2);
-  assert.ok((await server.api('GET', '/images')).body.data.images.some((i) => i.id === image.id));
-  assert.equal((await server.api('DELETE', `/images/${image.id}`)).status, 200);
-  assert.ok(!(await server.api('GET', '/images')).body.data.images.some((i) => i.id === image.id));
-  assert.equal(fs.readdirSync(server.uploadsDir).length, 0);
+  assert.equal(up.status, 502);
+  assert.match(up.body.error.message, /^Not uploaded/);
+  assert.equal((await server.api('GET', '/images')).body.data.images.length, before);
+  assert.deepEqual(fs.readdirSync(server.uploadsDir), []); // no temporary file left
 });
 
 test('a page from before, changing a slot over the socket: saved as the route does, the quick images kept', async () => {

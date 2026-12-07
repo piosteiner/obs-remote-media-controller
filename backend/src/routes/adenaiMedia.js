@@ -24,14 +24,18 @@ function tokenValid(t) {
   return want.length === got.length && crypto.timingSafeEqual(want, got);
 }
 
-// the pictures in use: every file name in this server's data (read at most every 2 s)
+// the pictures in use: every file name in this server's data (read at most every 2 s — and again at once for a file
+// not found, at most every 0.2 s: a picture just uploaded or chosen is asked for within moments)
 let inUse = { at: 0, text: '' };
+async function readInUse() {
+  const dir = process.env.OBS_DATA_DIR || path.join(__dirname, '../../data');
+  const texts = await Promise.all(['slots.json', 'scenes.json', 'images.json'].map((f) => fs.readFile(path.join(dir, f), 'utf8').catch(() => '')));
+  inUse = { at: Date.now(), text: texts.join('\n') };
+}
 async function usedHere(file) {
-  if (Date.now() - inUse.at > 2000) {
-    const dir = process.env.OBS_DATA_DIR || path.join(__dirname, '../../data');
-    const texts = await Promise.all(['slots.json', 'scenes.json', 'images.json'].map((f) => fs.readFile(path.join(dir, f), 'utf8').catch(() => '')));
-    inUse = { at: Date.now(), text: texts.join('\n') };
-  }
+  if (Date.now() - inUse.at > 2000) await readInUse();
+  if (inUse.text.includes(`/${file}`)) return true;
+  if (Date.now() - inUse.at > 200) await readInUse();
   return inUse.text.includes(`/${file}`);
 }
 

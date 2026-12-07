@@ -4,7 +4,6 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs').promises;
 const crypto = require('crypto');
-const sharp = require('sharp');
 const dataStorage = require('../services/storage');
 
 // Ensure uploads directory exists
@@ -35,89 +34,6 @@ const upload = multer({
   }
 });
 
-const THUMBNAIL_SIZE = 400;
-
-// Small preview for library grids; the full image is only loaded when shown
-async function createThumbnail(sourcePath, filename) {
-  const thumbnailFilename = `thumb_${path.parse(filename).name}.webp`;
-  await sharp(sourcePath)
-    .resize(THUMBNAIL_SIZE, THUMBNAIL_SIZE, { fit: 'inside', withoutEnlargement: true })
-    .webp({ quality: 75, effort: 4 })
-    .toFile(path.join(uploadsDir, thumbnailFilename));
-  return thumbnailFilename;
-}
-
-const EXTENSIONS = {
-  'image/png': '.png',
-  'image/jpeg': '.jpg',
-  'image/jpg': '.jpg',
-  'image/gif': '.gif',
-  'image/webp': '.webp'
-};
-
-// Store the uploaded file as-is (all accepted types display in browsers)
-async function keepOriginal(inputPath, mimeType) {
-  const filename = crypto.randomBytes(16).toString('hex') + (EXTENSIONS[mimeType] || '');
-  const filePath = path.join(uploadsDir, filename);
-  await fs.rename(inputPath, filePath);
-
-  const stats = await fs.stat(filePath);
-  const metadata = await sharp(filePath).metadata().catch(() => ({}));
-  return {
-    filename,
-    path: filePath,
-    size: stats.size,
-    width: metadata.width,
-    height: metadata.height,
-    mimeType: mimeType === 'image/jpg' ? 'image/jpeg' : mimeType
-  };
-}
-
-// Convert image to WebP, unless that would make it bigger
-async function convertToWebP(inputPath, originalName, mimeType) {
-  const webpFilename = crypto.randomBytes(16).toString('hex') + '.webp';
-  const webpPath = path.join(uploadsDir, webpFilename);
-  
-  try {
-    // Convert to WebP with optimized settings
-    const info = await sharp(inputPath)
-      .webp({ 
-        quality: 85,     // High quality
-        effort: 4,       // Near-max compression at a fraction of effort 6's CPU time
-        lossless: false  // Use lossy compression for smaller files
-      })
-      .toFile(webpPath);
-
-    // Re-encoding an already well-compressed image can make it larger;
-    // in that case keep the original file instead
-    const originalSize = (await fs.stat(inputPath)).size;
-    if (info.size >= originalSize) {
-      await fs.unlink(webpPath);
-      console.log(`↩️  Kept original ${originalName}: WebP would be ${(info.size / 1024).toFixed(2)} KB vs ${(originalSize / 1024).toFixed(2)} KB`);
-      return keepOriginal(inputPath, mimeType);
-    }
-    
-    // Delete the temporary original file
-    await fs.unlink(inputPath);
-    
-    console.log(`🔄 Converted ${originalName} to WebP: ${(info.size / 1024).toFixed(2)} KB`);
-    
-    return {
-      filename: webpFilename,
-      path: webpPath,
-      size: info.size,
-      width: info.width,
-      height: info.height,
-      mimeType: 'image/webp'
-    };
-  } catch (error) {
-    // If conversion fails, keep the original file
-    console.error('WebP conversion failed, keeping original:', error);
-    await fs.unlink(webpPath).catch(() => {});
-    return keepOriginal(inputPath, mimeType);
-  }
-}
-
 // Get all images
 router.get('/', async (req, res) => {
   const images = await dataStorage.getImages();
@@ -127,7 +43,24 @@ router.get('/', async (req, res) => {
   });
 });
 
-// Upload image
+// Upload image — into the Grimoire's image library (2026-12-07: one library for every place; grimoire.piogino.ch),
+// with this server's media key: in no campaign, players only, so a campaign can take it into its set (the Adenai
+// CMS: "From the Grimoire"). This library keeps an entry for it; the display gets the files through this server
+// (routes/adenaiMedia.js — a picture in this library counts as in use). Deleting the entry here leaves the picture
+// in the Grimoire. The Grimoire away: the upload fails, nothing is kept only here.
+const GRIMOIRE = (process.env.GRIMOIRE_URL || 'https://grimoire.piogino.ch').replace(/\/+$/, '');
+async function uploadToGrimoire(file) {
+  const form = new FormData();
+  form.append('images', new Blob([await fs.readFile(file.path)], { type: file.mimetype }), file.originalname);
+  form.append('credits', 'Uploaded via the OBS controller');
+  const r = await fetch(`${GRIMOIRE}/api/media/upload`, {
+    method: 'POST', headers: { 'X-Media-Key': process.env.ADENAI_MEDIA_KEY || '' }, body: form, signal: AbortSignal.timeout(120000),
+  }).catch(() => { throw Object.assign(new Error('the Grimoire can\'t be reached'), { status: 502 }); });
+  const data = await r.json().catch(() => null);
+  if (!r.ok || !data?.images?.[0]) throw Object.assign(new Error(data?.error || `The Grimoire answered ${r.status}`), { status: 502 });
+  return data.images[0];
+}
+
 router.post('/upload', upload.single('image'), async (req, res) => {
   if (!req.file) {
     return res.status(400).json({
@@ -137,61 +70,36 @@ router.post('/upload', upload.single('image'), async (req, res) => {
   }
 
   try {
-    // Convert image to WebP
-    const tempPath = path.join(uploadsDir, req.file.filename);
-    const convertedImage = await convertToWebP(tempPath, req.file.originalname, req.file.mimetype);
-    
-    const thumbnailFilename = await createThumbnail(convertedImage.path, convertedImage.filename)
-      .catch((error) => {
-        console.error('Thumbnail generation failed:', error);
-        return null;
-      });
-
-    // Construct the full URL with the proxy path
+    const g = await uploadToGrimoire(req.file);
     const baseUrl = process.env.API_BASE_URL || 'https://api.piogino.ch/obs';
-    
+    const via = (size) => (size?.file ? `${baseUrl}/api/adenai-media/${size.file}` : null);
+    const shown = g.sizes.large || g.sizes.original || g.sizes.medium;
     const imageData = {
       id: Date.now(),
-      filename: convertedImage.filename,
       originalName: req.file.originalname,
-      url: `${baseUrl}/uploads/${convertedImage.filename}`,
-      ...(thumbnailFilename && {
-        thumbnailFilename,
-        thumbnailUrl: `${baseUrl}/uploads/${thumbnailFilename}`
-      }),
-      width: convertedImage.width,
-      height: convertedImage.height,
-      type: 'uploaded',
-      mimeType: convertedImage.mimeType,
-      size: convertedImage.size,
+      url: via(shown),
+      thumbnailUrl: via(g.sizes.small || g.sizes.thumbnail),
+      width: shown?.width,
+      height: shown?.height,
+      type: 'grimoire',
+      grimoireId: g.id,
+      mimeType: 'image/webp',
       originalSize: req.file.size,
       createdAt: new Date().toISOString(),
-      format: convertedImage.mimeType.split('/')[1]
+      format: 'webp'
     };
 
     await dataStorage.addImage(imageData);
-
-    console.log(`📤 Image uploaded and converted: ${req.file.originalname} (${(req.file.size / 1024).toFixed(2)} KB → ${(convertedImage.size / 1024).toFixed(2)} KB)`);
-
-    res.status(201).json({
-      success: true,
-      data: imageData
-    });
+    console.log(`📤 Image uploaded to the Grimoire: ${req.file.originalname} (${g.id})`);
+    res.status(201).json({ success: true, data: imageData });
   } catch (error) {
-    console.error('Error processing uploaded image:', error);
-    
-    // Clean up any temporary files
-    try {
-      const tempPath = path.join(uploadsDir, req.file.filename);
-      await fs.unlink(tempPath);
-    } catch (cleanupError) {
-      // Ignore cleanup errors
-    }
-    
-    res.status(500).json({
+    console.error('Error uploading image to the Grimoire:', error.message);
+    res.status(error.status === 502 ? 502 : 500).json({
       success: false,
-      error: { message: 'Failed to process uploaded image' }
+      error: { message: error.status === 502 ? `Not uploaded: ${error.message}` : 'Failed to process uploaded image' }
     });
+  } finally {
+    fs.unlink(req.file.path).catch(() => {}); // the upload's temporary file
   }
 });
 
