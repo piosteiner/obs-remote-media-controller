@@ -1,15 +1,14 @@
 const path = require('path');
 const storage = require('./storage');
 // the rules (timeline, queue, repeat) are shared with the browser demo
-const { REPEAT_MODES, defaultState, newId, parseVideoId, currentPosition, startVideo, advance } = require('../../../shared/player.mjs');
+const { REPEAT_MODES, defaultState, newId, parseVideoId, currentPosition, cleanTrim, setLength, endGrace, startVideo, advance } = require('../../../shared/player.mjs');
 
-// Shared YouTube player. The server owns the timeline: clients play
-// `current.videoId` at position + (now - updatedAt) while `playing`, so every
+// Shared player (YouTube and uploaded tracks). The server owns the timeline: clients play
+// `current` at position + (now - updatedAt) while `playing`, so every
 // device (and late joiners) land on the same spot. The server also advances
 // the queue when a video ends, so it works with any number of open clients.
 
 const playerFile = path.join(storage.dataDir, 'player.json');
-const END_GRACE_MS = 750;
 
 let io = null;
 let endTimer = null;
@@ -41,7 +40,7 @@ function scheduleEnd(state) {
     update((s) => {
       if (s.current?.sessionId === sessionId && s.playing) advance(s);
     }).catch((error) => console.error('Player advance failed:', error));
-  }, Math.max(0, remainingMs) + END_GRACE_MS);
+  }, Math.max(0, remainingMs) + endGrace(state));
 }
 
 // Serialized read-modify-write of the player state, then broadcast it
@@ -80,9 +79,7 @@ function init(socketServer) {
     socket.on('player:duration', ({ sessionId, duration } = {}) => {
       if (!(duration > 0 && duration < 24 * 3600)) return;
       update((s) => {
-        if (s.current?.sessionId === sessionId && !s.current.duration) {
-          s.current.duration = duration;
-        }
+        if (s.current?.sessionId === sessionId) setLength(s, duration);
       }).catch((error) => console.error('Player duration update failed:', error));
     });
   });
@@ -98,6 +95,7 @@ module.exports = {
   parseVideoId,
   fetchInfo,
   currentPosition,
+  cleanTrim,
   startVideo,
   advance,
   update,

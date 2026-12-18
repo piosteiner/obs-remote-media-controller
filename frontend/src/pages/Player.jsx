@@ -1,24 +1,26 @@
 import { useEffect, useState } from 'react'
 import {
   Play, ListPlus, BookmarkPlus, Trash2, ChevronUp, ChevronDown,
-  Repeat, Repeat1, ExternalLink, Square, Youtube
+  Repeat, Repeat1, ExternalLink, Square, Music
 } from 'lucide-react'
 import Header from '../components/common/Header'
 import MusicLibrary, { IconButton } from '../components/player/MusicLibrary'
+import MusicUpload from '../components/player/MusicUpload'
+import TrackThumb from '../components/player/TrackThumb'
 import useStore from '../store'
 import useToastStore from '../store/toast'
 import websocketService from '../services/websocket'
 import { playerAPI } from '../services/api'
-import { playerAction, thumbnailFor, formatTime } from '../services/player'
+import { playerAction, formatTime } from '../services/player'
 
 const REPEAT_OPTIONS = [
   { mode: 'off', label: 'Off', icon: null },
   { mode: 'all', label: 'Repeat queue', icon: Repeat },
-  { mode: 'one', label: 'Repeat video', icon: Repeat1 },
+  { mode: 'one', label: 'Repeat track', icon: Repeat1 },
 ]
 
 /**
- * Player Page - Shared YouTube player: current link, queue, the library (the Grimoire's music section:
+ * Player Page - Shared player (YouTube links and uploaded music): current track, queue, the library (the Grimoire's music section:
  * components/player/MusicLibrary.jsx), repeat.
  * Playback itself happens in the overlay in the bottom-right corner.
  */
@@ -63,7 +65,7 @@ function Player() {
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
         <div className="flex items-baseline justify-between gap-4">
-          <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">YouTube Player</h1>
+          <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">Player</h1>
           <p className="hidden sm:block text-sm text-gray-500 dark:text-gray-400">
             Plays in sync on every open device. Controls are in the player bottom-right.
           </p>
@@ -73,10 +75,10 @@ function Player() {
         <section className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-4">
           <div className="flex flex-col sm:flex-row gap-4">
             {current ? (
-              <img src={thumbnailFor(current.videoId)} alt="" className="w-full sm:w-48 aspect-video object-cover rounded" />
+              <TrackThumb videoId={current.videoId} className="w-full sm:w-48" />
             ) : (
               <div className="w-full sm:w-48 aspect-video rounded bg-gray-100 dark:bg-gray-700 flex items-center justify-center">
-                <Youtube className="w-10 h-10 text-gray-300" />
+                <Music className="w-10 h-10 text-gray-300" />
               </div>
             )}
             <div className="flex-1 min-w-0 space-y-3">
@@ -85,9 +87,10 @@ function Player() {
                   {current ? (player.playing ? 'Now playing' : 'Paused') : 'Nothing playing'}
                 </p>
                 <p className="text-lg font-semibold text-gray-900 dark:text-gray-100 truncate">
-                  {current ? current.title : 'Add a link below to start'}
+                  {current ? current.title : 'Add a link or upload music below to start'}
                 </p>
-                {current && (
+                {current && !current.videoId && <p className="text-sm text-gray-500 dark:text-gray-400">Uploaded{current.duration ? ` (${formatTime(current.duration)})` : ''}</p>}
+                {current?.videoId && (
                   <a
                     href={`https://www.youtube.com/watch?v=${current.videoId}`}
                     target="_blank"
@@ -181,6 +184,8 @@ function Player() {
           </form>
         </section>
 
+        <MusicUpload onUploaded={(t) => setJustSaved({ ...t, at: Date.now() })} />
+
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
           {/* Queue: the narrow column — the library has far more */}
           <section className="lg:col-span-1 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-4">
@@ -199,7 +204,7 @@ function Player() {
                 {queue.map((item, index) => (
                   <li key={item.id} className="flex items-center gap-3 p-2 rounded-lg border border-gray-100 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700">
                     <span className="w-5 text-sm text-gray-400 dark:text-gray-500 text-right">{index + 1}</span>
-                    <img src={thumbnailFor(item.videoId)} alt="" className="w-16 aspect-video object-cover rounded" />
+                    <TrackThumb videoId={item.videoId} className="w-16" />
                     <p className="flex-1 min-w-0 text-sm text-gray-900 dark:text-gray-100 truncate" title={item.title}>{item.title}</p>
                     <div className="flex items-center">
                       <IconButton title="Play now" onClick={() => playerAction(api => api.queuePlay(item.id))}><Play className="w-4 h-4" /></IconButton>

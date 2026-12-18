@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Play, ListPlus, Edit2, Trash2, Search, ExternalLink, RotateCw } from 'lucide-react'
+import TrackThumb from './TrackThumb'
+import TrimEditor, { validTrim } from './TrimEditor'
 import Modal from '../common/Modal'
 import useToastStore from '../../store/toast'
 import { playerAPI } from '../../services/api'
-import { playerAction, thumbnailFor } from '../../services/player'
+import { playerAction, formatTime } from '../../services/player'
 import { isDemo } from '../../demo/mode'
 
 const SORTS = [['name', 'Name A–Z'], ['new', 'Newest first'], ['sound', 'Sound']]
@@ -16,6 +18,7 @@ const chip = (on) => `px-2.5 py-0.5 rounded-full text-xs border transition-color
  * MusicLibrary Component
  * The player's library — the Grimoire's music section (grimoire.piogino.ch/music; in the demo, this browser's): search,
  * sort, filters by sound, setting and mood (all chosen ones must fit), and per track play now, queue, edit, delete.
+ * Uploaded tracks are in the same list (kept on the controller's server); every track can be trimmed in its editor.
  * Reads it again when any device changes it ('library:changed'). editRequest: a track to open in the editor (a link
  * just saved from the form above).
  */
@@ -55,7 +58,7 @@ function MusicLibrary({ editRequest }) {
   const filtering = !!(q || f.sound || f.settings.length || f.moods.length)
 
   const remove = async (t) => {
-    if (!window.confirm(`Delete “${t.name}” from the library${isDemo() ? '' : ' (the Grimoire’s music section)'}?`)) return
+    if (!window.confirm(`Delete “${t.name}” from the library${isDemo() ? '' : t.upload ? ' and its file from the server' : ' (the Grimoire’s music section)'}?`)) return
     const r = await playerAction((api) => api.removeSaved(t.id))
     if (r?.success) useToastStore.getState().success('Deleted')
   }
@@ -95,25 +98,30 @@ function MusicLibrary({ editRequest }) {
         </div>
       )}
 
+      {lib?.warning && <p className="mb-2 text-sm text-amber-700 dark:text-amber-400">{lib.warning}</p>}
       {error ? <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
         : !lib ? <p className="text-sm text-gray-500 dark:text-gray-400">Loading…</p>
-          : !tracks.length ? <p className="text-sm text-gray-500 dark:text-gray-400">No links yet. Use “Save” on a link to keep it here.</p>
+          : !tracks.length ? <p className="text-sm text-gray-500 dark:text-gray-400">No links yet. Use “Save” on a link to keep it here, or upload music.</p>
             : !shown.length ? <p className="text-sm text-gray-500 dark:text-gray-400">Nothing matches.</p>
               : (
                 <ul className="space-y-2 max-h-[70vh] overflow-y-auto pr-1">
                   {shown.map((t) => (
                     <li key={t.id} className="flex items-center gap-3 p-2 rounded-lg border border-gray-100 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700">
-                      <img src={thumbnailFor(t.videoId)} alt="" loading="lazy" className="w-20 aspect-video object-cover rounded" />
+                      <TrackThumb videoId={t.videoId} className="w-20" />
                       <div className="flex-1 min-w-0">
                         <p className="text-sm font-medium text-gray-900 dark:text-gray-100 truncate" title={t.name}>{t.name}</p>
-                        <p className="text-xs text-gray-500 dark:text-gray-400 truncate" title={[t.sound, ...t.settings, ...t.moods, t.length, t.channel].filter(Boolean).join(' · ')}>
-                          {[t.sound, [...t.settings, ...t.moods].join(', '), t.length].filter(Boolean).join(' · ') || 'no details yet'}
-                        </p>
+                        {t.upload && t.status !== 'ready' ? (
+                          <p className={`text-xs truncate ${t.status === 'failed' ? 'text-red-600 dark:text-red-400' : 'text-gray-500 dark:text-gray-400'}`} title={t.error}>
+                            {t.status === 'failed' ? t.error : 'Getting the sound ready…'}
+                          </p>
+                        ) : <p className="text-xs text-gray-500 dark:text-gray-400 truncate" title={[t.sound, ...t.settings, ...t.moods, lengthOf(t), t.channel].filter(Boolean).join(' · ')}>
+                          {[t.sound, [...t.settings, ...t.moods].join(', '), lengthOf(t)].filter(Boolean).join(' · ') || 'no details yet'}
+                        </p>}
                       </div>
                       <div className="flex items-center">
-                        <IconButton title="Play now" onClick={() => playerAction((api) => api.load(t.videoId, t.title))}><Play className="w-4 h-4" /></IconButton>
-                        <IconButton title="Add to queue" onClick={() => playerAction((api) => api.queueAdd(t.videoId, t.title))}><ListPlus className="w-4 h-4" /></IconButton>
-                        <IconButton title="Edit name, sound, setting and mood" onClick={() => setEditing(t)}><Edit2 className="w-4 h-4" /></IconButton>
+                        <IconButton title="Play now" disabled={!playable(t)} onClick={() => playerAction((api) => api.loadTrack(t))}><Play className="w-4 h-4" /></IconButton>
+                        <IconButton title="Add to queue" disabled={!playable(t)} onClick={() => playerAction((api) => api.queueTrack(t))}><ListPlus className="w-4 h-4" /></IconButton>
+                        <IconButton title="Edit name, sound, setting and mood, or trim" onClick={() => setEditing(t)}><Edit2 className="w-4 h-4" /></IconButton>
                         <IconButton title="Delete from the library" danger onClick={() => remove(t)}><Trash2 className="w-4 h-4" /></IconButton>
                       </div>
                     </li>
@@ -121,15 +129,31 @@ function MusicLibrary({ editRequest }) {
                 </ul>
               )}
 
-      {editing && lib && <TrackEditor track={editing} options={lib.options} onClose={() => setEditing(null)} />}
+      {editing && lib && <TrackEditor track={tracks.find((t) => t.id === editing.id) || editing} options={lib.options} onClose={() => setEditing(null)} />}
     </section>
   )
 }
 
-// name, sound, settings and moods of a track — saved to the library (the Grimoire's section)
+const playable = (t) => !t.upload || t.status === 'ready'
+// how long it plays: an upload's is known; a trimmed link's says from where to where
+const lengthOf = (t) => {
+  const trimmed = t.start || t.end
+  if (t.seconds) return formatTime((t.end ?? t.seconds) - (t.start || 0)) + (trimmed ? ' (trimmed)' : '')
+  return trimmed ? `${formatTime(t.start || 0)}–${t.end ? formatTime(t.end) : 'end'}` : t.length
+}
+
+// name, sound, settings, moods and trim of a track — saved to the library. track: as the library has it now, so an
+// upload can be trimmed here as soon as its sound is ready
 function TrackEditor({ track, options, onClose }) {
-  const [v, setV] = useState({ name: track.name, sound: track.sound || '', settings: track.settings || [], moods: track.moods || [] })
+  const [v, setV] = useState({ name: track.name, sound: track.sound || '', settings: track.settings || [], moods: track.moods || [], start: track.start ?? null, end: track.end ?? null })
   const [busy, setBusy] = useState(false)
+  // an upload's name is taken from the file once that is read, unless it was changed here
+  const named = useRef(track.name)
+  useEffect(() => {
+    const before = named.current
+    named.current = track.name
+    setV((x) => (x.name === before ? { ...x, name: track.name } : x))
+  }, [track.name])
   const toggle = (key, o) => setV((x) => ({ ...x, [key]: x[key].includes(o) ? x[key].filter((y) => y !== o) : [...x[key], o] }))
   const save = async (e) => {
     e.preventDefault()
@@ -138,7 +162,7 @@ function TrackEditor({ track, options, onClose }) {
     setBusy(false)
     if (r?.success) { useToastStore.getState().success('Saved'); onClose() }
   }
-  const group = (key, label, list) => (
+  const group = (key, label, list) => list.length > 0 && (
     <div>
       <p className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">{label}</p>
       <div className="flex flex-wrap gap-1.5" role="group" aria-label={label}>
@@ -148,22 +172,25 @@ function TrackEditor({ track, options, onClose }) {
     </div>
   )
   return (
-    <Modal isOpen onClose={onClose} title="Edit link">
+    <Modal isOpen onClose={onClose} title={track.upload ? 'Edit track' : 'Edit link'} maxWidth="max-w-xl">
       <form onSubmit={save} className="space-y-4">
         <div className="flex gap-3 items-center">
-          <img src={thumbnailFor(track.videoId)} alt="" className="w-24 aspect-video object-cover rounded" />
+          <TrackThumb videoId={track.videoId} className="w-24" />
           <label className="flex-1 block">
             <span className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Name</span>
             <input type="text" value={v.name} onChange={(e) => setV((x) => ({ ...x, name: e.target.value }))} autoFocus
               className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500" />
           </label>
         </div>
+        {playable(track) ? <TrimEditor track={track} start={v.start} end={v.end} onChange={(trim) => setV((x) => ({ ...x, ...trim }))} />
+          : track.status === 'failed' ? <p className="text-sm text-red-600 dark:text-red-400">{track.error}</p>
+            : <p className="text-sm text-gray-500 dark:text-gray-400">Getting the sound ready… Then it can be played and trimmed here.</p>}
         {group('sound', 'Sound', options.sounds || [])}
         {group('settings', 'Setting', options.settings || [])}
         {group('moods', 'Mood', options.moods || [])}
         <div className="flex gap-3">
           <button type="button" onClick={onClose} className="flex-1 px-4 py-2 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 rounded-lg font-medium hover:bg-gray-200 dark:hover:bg-gray-600">Cancel</button>
-          <button type="submit" disabled={busy || !v.name.trim()} className="flex-1 px-4 py-2 bg-primary-600 text-white rounded-lg font-medium hover:bg-primary-700 disabled:opacity-50">Save</button>
+          <button type="submit" disabled={busy || !v.name.trim() || !validTrim(track, v)} className="flex-1 px-4 py-2 bg-primary-600 text-white rounded-lg font-medium hover:bg-primary-700 disabled:opacity-50">Save</button>
         </div>
       </form>
     </Modal>

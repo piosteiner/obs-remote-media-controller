@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import useStore from '../../store'
 import websocketService from '../../services/websocket'
+import useToastStore from '../../store/toast'
 import { expectedPosition, formatTime, playerAction, loadYouTubeAPI } from '../../services/player'
 
 // YouTube player states
@@ -16,12 +17,13 @@ const BLOCKED_AFTER_MS = 3000 // not started by then: assume autoplay is blocked
 const COLLAPSED_KEY = 'obs-player-collapsed'
 
 const REPEAT_NEXT = { off: 'all', all: 'one', one: 'off' }
-const REPEAT_LABEL = { off: 'Repeat off', all: 'Repeat queue', one: 'Repeat this video' }
+const REPEAT_LABEL = { off: 'Repeat off', all: 'Repeat queue', one: 'Repeat this track' }
 
 /**
  * PlayerOverlay Component
- * Shared YouTube player pinned to the bottom-right of every control page.
+ * Shared player (YouTube videos and uploaded music) pinned to the bottom-right of every control page.
  * The server owns the timeline; this keeps the local player in step with it.
+ * A trimmed track's position counts from its start: the place in the video or file is start + position.
  */
 function PlayerOverlay() {
   const player = useStore(state => state.player)
@@ -30,12 +32,15 @@ function PlayerOverlay() {
 
   const containerRef = useRef(null)
   const ytRef = useRef(null)
+  const audioRef = useRef(null) // uploaded music
   const readyRef = useRef(false)
   const reportedRef = useRef(new Set())
   const stalledSinceRef = useRef(null) // when playback should have started but hasn't
 
   const [needsUnmute, setNeedsUnmute] = useState(false)
   const [muted, setMuted] = useState(false)
+  const mutedRef = useRef(muted) // kept from one track to the next, YouTube or not
+  mutedRef.current = muted
   const [position, setPosition] = useState(0)
   const [dragPosition, setDragPosition] = useState(null)
   const [collapsed, setCollapsed] = useState(() => {
@@ -48,14 +53,57 @@ function PlayerOverlay() {
     websocketService.connect()
   }, [])
 
-  // Bring the local YouTube player in line with the shared state
+  // The same for an uploaded track, in the page's own audio element
+  const syncAudio = (state) => {
+    const el = audioRef.current
+    if (!el) return
+    const { audio, start = 0, duration } = state.current
+    if (el.dataset.src !== audio) {
+      el.dataset.src = audio
+      el.muted = mutedRef.current
+      el.src = audio
+    }
+    if (el.readyState < 1 || el.seeking) return // onLoadedMetadata, onSeeked call again
+    const expected = expectedPosition(state)
+    const target = start + expected
+    if (state.playing && duration && expected >= duration) { el.pause(); return } // the server starts what's next
+    const drift = Math.abs(el.currentTime - target)
+    if (!state.playing) {
+      if (!el.paused) el.pause()
+      if (drift > 0.5) el.currentTime = target
+      return
+    }
+    if (el.ended && drift <= DRIFT_TOLERANCE) return
+    if (drift > DRIFT_TOLERANCE || (el.paused && drift > 0.1)) el.currentTime = target
+    if (!el.paused) return
+    el.play().catch((error) => {
+      // sound not allowed before a click on the page: play muted and offer to turn it on, as for YouTube
+      if (error.name !== 'NotAllowedError' || el.muted) return
+      el.muted = true
+      setMuted(true)
+      setNeedsUnmute(true)
+      el.play().catch(() => {})
+    })
+  }
+  const stopAudio = () => {
+    const el = audioRef.current
+    if (!el?.dataset.src) return
+    el.pause()
+    delete el.dataset.src
+    el.removeAttribute('src')
+    el.load()
+  }
+
+  // Bring the local player in line with the shared state
   const sync = () => {
     const state = stateRef.current
+    if (state?.current?.audio) return syncAudio(state)
+    stopAudio()
     const yt = ytRef.current
     if (!yt || !readyRef.current || !state?.current) return
 
-    const { videoId, sessionId, duration } = state.current
-    const expected = expectedPosition(state)
+    const { videoId, sessionId, duration, start = 0 } = state.current
+    const expected = start + expectedPosition(state)
     const loadedId = yt.getVideoData?.()?.video_id
 
     if (loadedId !== videoId) {
@@ -108,7 +156,7 @@ function PlayerOverlay() {
 
   // Create the YouTube player once there is something to play
   useEffect(() => {
-    if (!current || ytRef.current) return
+    if (!current?.videoId || ytRef.current) return
     let cancelled = false
     loadYouTubeAPI().then((YT) => {
       if (cancelled || ytRef.current || !containerRef.current) return
@@ -123,7 +171,8 @@ function PlayerOverlay() {
         events: {
           onReady: () => {
             readyRef.current = true
-            setMuted(ytRef.current.isMuted())
+            if (mutedRef.current) ytRef.current.mute()
+            else setMuted(ytRef.current.isMuted())
             sync()
           },
           onStateChange: () => sync(),
@@ -156,21 +205,25 @@ function PlayerOverlay() {
     setPosition(expectedPosition(player))
   }, [player])
 
-  // The overlay unmounts its container when playback is stopped, so drop the
-  // player too; a new one is created for the next video
+  // The overlay unmounts its container when playback is stopped, and uploaded
+  // music needs none, so drop the player too; a new one is created for the next video
   useEffect(() => {
-    if (current || !ytRef.current) return
+    if (!current && needsUnmute) {
+      setNeedsUnmute(false)
+      setMuted(false)
+    }
+    if (current?.videoId || !ytRef.current) return
     ytRef.current.destroy?.()
     ytRef.current = null
     readyRef.current = false
-    setNeedsUnmute(false)
+    containerRef.current?.replaceChildren()
   }, [current])
 
   // Leave room at the bottom of the page so content can scroll out from under the player
   useEffect(() => {
     if (!current) return
     const { paddingBottom } = document.body.style
-    document.body.style.paddingBottom = collapsed ? '120px' : '330px'
+    document.body.style.paddingBottom = collapsed || !current.videoId ? '120px' : '330px'
     // below the pages' content: their own background, light or dark (index.css: body.with-player)
     document.body.classList.add('with-player')
     return () => {
@@ -188,9 +241,9 @@ function PlayerOverlay() {
 
   const toggleMute = () => {
     const yt = ytRef.current
-    if (!yt) return
-    if (yt.isMuted()) yt.unMute()
-    else yt.mute()
+    if (muted) yt?.unMute?.()
+    else yt?.mute?.()
+    if (audioRef.current) audioRef.current.muted = !muted
     setMuted(!muted)
     setNeedsUnmute(false)
   }
@@ -198,6 +251,7 @@ function PlayerOverlay() {
   const unmute = () => {
     ytRef.current?.unMute()
     ytRef.current?.playVideo()
+    if (audioRef.current) audioRef.current.muted = false
     setMuted(false)
     setNeedsUnmute(false)
   }
@@ -213,15 +267,24 @@ function PlayerOverlay() {
 
   const duration = current.duration || 0
   const shownPosition = dragPosition ?? position
+  const showVideo = !!current.videoId && !collapsed
   const queueLength = player.queue?.length || 0
   const RepeatIcon = player.repeat === 'one' ? Repeat1 : Repeat
 
   return (
     <div className="fixed bottom-4 right-4 z-40 w-[calc(100vw-2rem)] sm:w-80 bg-gray-900 text-white rounded-xl shadow-2xl overflow-hidden">
       {/* Video (kept mounted while collapsed so playback continues) */}
-      <div className={`relative bg-black ${collapsed ? 'h-0' : 'aspect-video'}`}>
+      <audio
+        ref={audioRef}
+        preload="auto"
+        className="hidden"
+        onLoadedMetadata={() => sync()}
+        onSeeked={() => sync()}
+        onError={() => { if (audioRef.current?.dataset.src) useToastStore.getState().error('This track could not be loaded') }}
+      />
+      <div className={`relative bg-black ${showVideo ? 'aspect-video' : needsUnmute && !current.videoId ? 'h-20' : 'h-0'}`}>
         <div ref={containerRef} className="absolute inset-0 [&>iframe]:w-full [&>iframe]:h-full" />
-        {needsUnmute && !collapsed && (
+        {needsUnmute && (showVideo || !current.videoId) && (
           <button
             onClick={unmute}
             className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/60 text-white"
@@ -239,9 +302,11 @@ function PlayerOverlay() {
           <Link to="/player" className="p-1 text-gray-400 hover:text-white" title="Queue & saved links">
             <ListVideo className="w-4 h-4" />
           </Link>
-          <button onClick={toggleCollapsed} className="p-1 text-gray-400 hover:text-white" title={collapsed ? 'Show video' : 'Hide video'}>
-            {collapsed ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-          </button>
+          {current.videoId && (
+            <button onClick={toggleCollapsed} className="p-1 text-gray-400 hover:text-white" title={collapsed ? 'Show video' : 'Hide video'}>
+              {collapsed ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+            </button>
+          )}
           <button
             onClick={() => playerAction(api => api.stop())}
             className="p-1 text-gray-400 hover:text-white"

@@ -1,6 +1,6 @@
 # OBS Remote Media Controller
 
-Control the images (and a shared YouTube player) of an OBS stream from any device — a phone, an iPad, a laptop.
+Control the images (and a shared music player) of an OBS stream from any device — a phone, an iPad, a laptop.
 Made for running tabletop sessions: prepare a session's images, then switch between them, or let several rotate,
 without the players being distracted by sudden changes.
 
@@ -24,7 +24,10 @@ without the players being distracted by sudden changes.
 - **Library** — upload, paste, add by URL; thumbnails; images from the **Adenai map**'s media library (search,
   category, tags) can be picked directly and are shown from there, not copied.
 - **Scenes** — save and load all slots, quick images and rotations included (one scene per session).
-- **Player** — a YouTube player shared by every device.
+- **Player** — YouTube links and uploaded music, played in sync on every device. Its library is the Grimoire's music
+  section plus the uploads: music files, or videos whose sound is taken out (ffmpeg, in the background; stored as
+  `.m4a` in `uploads/music/`, listed in `data/music.json`). Every track can be trimmed: only a start and an end are
+  kept, the file stays whole. Uploads are listed for holders of the admin key only.
 
 ## Using it in OBS
 
@@ -38,7 +41,8 @@ the canvas size (e.g. 1920 × 1080). The page is transparent; set the background
 backend/    Express + Socket.IO (pm2: obs-remote-backend, port 3003; nginx: api.piogino.ch/obs/)
   src/routes/          slots, scenes, images, player
   src/services/        slotState.js (what a slot holds, how a change applies), storage.js (JSON files),
-                       websocketService.js (live updates), playerService.js
+                       websocketService.js (live updates), playerService.js,
+                       musicLibrary.js (the Grimoire's section), musicUploads.js (uploads, trims)
   data/  uploads/      runtime data — on the server only, not in git
   test/                unit and API tests
 frontend/   React + Vite + Tailwind, on GitHub Pages
@@ -51,7 +55,8 @@ scripts/githooks/      pre-push: runs all tests
 ## Configuration
 
 `backend/.env` (only on the server): `PORT`, `ADMIN_API_KEY` (the key for every change), `ALLOWED_ORIGINS`
-(comma-separated), `API_BASE_URL` (the public address uploads are served from), `MAX_FILE_SIZE`.
+(comma-separated), `API_BASE_URL` (the public address uploads are served from), `MAX_FILE_SIZE` (images), `MAX_MUSIC_SIZE`
+(music and videos; 1 GB, and the same in nginx: `backend/nginx-location-block.conf`). Needs `ffmpeg` and `ffprobe`.
 For tests and local runs: `OBS_DATA_DIR` and `OBS_UPLOADS_DIR` point the server at other folders.
 (`UPLOAD_DIR` and `DATABASE_PATH` in the server's `.env` are no longer read.)
 

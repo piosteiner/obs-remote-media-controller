@@ -39,6 +39,7 @@ app.use('/api', apiRoutes);
 // WebSocket handling
 require('./services/websocketService')(io);
 require('./services/playerService').init(io);
+require('./services/musicUploads').init().catch((error) => console.error('Failed to prepare the uploaded music:', error));
 require('./services/musicLibrary').init(io); // the library's changes to every page
 
 // Error handler
@@ -57,6 +58,9 @@ const PORT = process.env.PORT || 3000;
 if (!process.env.ADMIN_API_KEY) {
   console.warn('⚠️  ADMIN_API_KEY is not set: all write requests will be rejected');
 }
+
+// an uploaded video can take longer to arrive than Node's 5 minutes per request
+httpServer.requestTimeout = 60 * 60 * 1000;
 
 httpServer.listen(PORT, () => {
   console.log(`🚀 Server running on http://localhost:${PORT}`);

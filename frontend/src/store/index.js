@@ -11,7 +11,7 @@ const useStore = create((set, get) => ({
   // Images library
   images: [],
   
-  // Shared YouTube player state (from the server)
+  // Shared player state (from the server)
   player: null,
 
   // The slot the keyboard shortcuts work on (components/control/QuickSlots.jsx): the last one used

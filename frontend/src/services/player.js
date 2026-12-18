@@ -20,14 +20,27 @@ export function formatTime(seconds) {
   return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`
 }
 
+// the same to a tenth of a second, where it matters: 1:23.5
+export function formatClock(seconds) {
+  const tenths = Math.round((seconds || 0) * 10)
+  return formatTime(Math.floor(tenths / 10)) + (tenths % 10 ? `.${tenths % 10}` : '')
+}
+
+// "1:23.5", "83.5", "1:02:03" → seconds; undefined: not a time
+export function parseClock(text) {
+  const m = /^(?:(?:(\d+):)?(\d{1,3}):)?(\d+(?:[.,]\d*)?)$/.exec(String(text).trim())
+  return m ? Number(m[1] || 0) * 3600 + Number(m[2] || 0) * 60 + Number(m[3].replace(',', '.')) : undefined
+}
+
 export const thumbnailFor = (videoId) => `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`
 
 // Run a player API call and apply the returned state right away
-// (the socket broadcast follows, but this keeps the clicking device snappy)
+// (the socket broadcast follows, but this keeps the clicking device snappy); the library's calls return tracks, not
+// the state
 export async function playerAction(call, errorMessage = 'Player action failed') {
   try {
     const result = await call(playerAPI)
-    if (result?.success) useStore.getState().setPlayer(result.data)
+    if (result?.success && result.data?.queue) useStore.getState().setPlayer(result.data)
     return result
   } catch (error) {
     useToastStore.getState().error(error?.error?.message || errorMessage)

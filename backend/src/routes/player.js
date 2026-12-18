@@ -2,18 +2,24 @@ const express = require('express');
 const router = express.Router();
 const player = require('../services/playerService');
 const library = require('../services/musicLibrary');
+const uploads = require('../services/musicUploads');
+const { hasKey } = require('../middleware/auth');
 
 const badRequest = (res, message) =>
   res.status(400).json({ success: false, error: { message } });
 const notFound = (res, message) =>
   res.status(404).json({ success: false, error: { message } });
 
-// Resolve { url | videoId, title? } into a video item, fetching the title if needed
-async function resolveVideo(body) {
+// Resolve { url | videoId, title?, start?, end? } into a video item, fetching the title if needed — or { trackId },
+// an uploaded track, with the trim it has
+async function resolveItem(body) {
+  if (body.trackId) return uploads.item(String(body.trackId));
   const videoId = player.parseVideoId(body.url || body.videoId);
-  if (!videoId) return null;
+  if (!videoId) throw Object.assign(new Error('Not a valid YouTube link'), { status: 400 });
+  const trim = player.cleanTrim(body);
+  if (!trim) throw Object.assign(new Error(uploads.BAD_TRIM), { status: 400 });
   const info = await player.fetchInfo(videoId);
-  return { videoId, title: (body.title || '').trim() || info.title, channel: info.channel };
+  return { videoId, title: (body.title || '').trim() || info.title, channel: info.channel, ...trim };
 }
 
 const send = (res, { state }) => res.json({ success: true, data: state });
@@ -25,8 +31,7 @@ router.get('/', async (req, res) => {
 
 // Play a link now (replaces the current video; the queue is kept)
 router.post('/load', async (req, res) => {
-  const video = await resolveVideo(req.body);
-  if (!video) return badRequest(res, 'Not a valid YouTube link');
+  const video = await resolveItem(req.body);
   send(res, await player.update((s) => player.startVideo(s, video)));
 });
 
@@ -87,8 +92,7 @@ router.put('/repeat', async (req, res) => {
 
 // Queue
 router.post('/queue', async (req, res) => {
-  const video = await resolveVideo(req.body);
-  if (!video) return badRequest(res, 'Not a valid YouTube link');
+  const video = await resolveItem(req.body);
   send(res, await player.update((s) => {
     // With nothing playing, a queued video starts right away
     if (!s.current) player.startVideo(s, video);
@@ -131,12 +135,11 @@ router.delete('/queue', async (req, res) => {
 const libraryError = (res, err) => res.status(err.status || 502).json({ success: false, error: { message: err.message } });
 
 router.get('/library', async (req, res) => {
-  try { res.json({ success: true, data: await library.list({ fresh: req.query.fresh === '1' }) }); } catch (err) { libraryError(res, err); }
+  try { res.json({ success: true, data: await library.list({ fresh: req.query.fresh === '1', withUploads: hasKey(req) }) }); } catch (err) { libraryError(res, err); }
 });
 
 router.post('/saved', async (req, res) => {
-  const video = await resolveVideo(req.body);
-  if (!video) return badRequest(res, 'Not a valid YouTube link');
+  const video = await resolveItem({ ...req.body, trackId: undefined });
   try { res.status(201).json({ success: true, data: await library.save(video, req.body) }); } catch (err) { libraryError(res, err); }
 });
 
@@ -145,7 +148,22 @@ router.put('/saved/:id', async (req, res) => {
 });
 
 router.delete('/saved/:id', async (req, res) => {
-  try { await library.remove(req.params.id); res.json({ success: true }); } catch (err) { libraryError(res, err); }
+  try { await library.remove(req.params.id); } catch (err) { return libraryError(res, err); }
+  // an uploaded track's file is gone with it: out of the queue, and stopped if it plays
+  if (uploads.isUpload(req.params.id)) {
+    await player.update((s) => {
+      s.queue = s.queue.filter((item) => item.trackId !== req.params.id);
+      if (s.current?.trackId !== req.params.id) return;
+      Object.assign(s, { current: null, playing: false, position: 0, updatedAt: Date.now() });
+    });
+  }
+  res.json({ success: true });
+});
+
+// A music file, or a video whose sound is taken out (services/musicUploads.js): into the library
+router.post('/uploads', uploads.receive, async (req, res) => {
+  if (!req.file) return badRequest(res, 'No file uploaded');
+  res.status(201).json({ success: true, data: await library.upload(req.file, req.body) });
 });
 
 module.exports = router;

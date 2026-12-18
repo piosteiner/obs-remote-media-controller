@@ -28,4 +28,7 @@ function requireApiKeyForWrites(req, res, next) {
   requireApiKey(req, res, next);
 }
 
-module.exports = { isValidKey, requireApiKey, requireApiKeyForWrites };
+// for reads that show more to holders of the key
+const hasKey = (req) => isValidKey(requestKey(req));
+
+module.exports = { isValidKey, hasKey, requireApiKey, requireApiKeyForWrites };

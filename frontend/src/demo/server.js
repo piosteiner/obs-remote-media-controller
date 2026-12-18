@@ -4,14 +4,13 @@
 // &demo=1). Pictures added to the library are kept as files there; in the state they are tokens
 // ("obs-demo-file:<id>"), which every page turns into its own blob: address (toClient) and back (fromClient).
 import { applySlotUpdate, clearSlot } from '../../../shared/slotState.mjs'
-import { REPEAT_MODES, defaultState, newId, parseVideoId, currentPosition, startVideo, advance } from '../../../shared/player.mjs'
+import { REPEAT_MODES, defaultState, newId, parseVideoId, currentPosition, cleanTrim, setLength, endGrace, startVideo, advance } from '../../../shared/player.mjs'
 import * as db from './db'
 import { isDemo } from './mode'
 
 const ACCEPTED = ['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp']
 const MAX_BYTES = 10 * 1024 * 1024 // as the server
 const THUMB = 400
-const END_GRACE_MS = 750
 const TOKEN = 'obs-demo-file:'
 // the library's choices — the Grimoire's music section has these (server/src/kinds.js there); the demo keeps its own
 // library in this browser
@@ -20,7 +19,8 @@ const LIBRARY_OPTIONS = {
   settings: ['Town & city', 'Village', 'Tavern & inn', 'Market', 'Court & ballroom', 'Festival', 'Forest', 'Jungle', 'Desert', 'Arctic & winter', 'Mountains', 'Sea & coast', 'Underwater', 'Swamp', 'Volcano', 'Cave & underground', 'Dungeon & sewers', 'Ruins & temples', 'Wilderness & travel', 'Camp & rest', 'Sky', 'Rain & storm', 'Elven', 'Dwarven', 'Far east'],
   moods: ['Calm', 'Cheerful', 'Romantic', 'Mysterious', 'Tense', 'Dark & eerie', 'Sad', 'Epic', 'Combat'],
 }
-const track = (x) => ({ id: x.id, name: x.name, videoId: x.videoId, title: x.title || x.name, sound: x.sound || null, settings: x.settings || [], moods: x.moods || [], length: null, channel: null, addedAt: x.addedAt || null })
+const track = (x) => ({ id: x.id, name: x.name, videoId: x.videoId, title: x.title || x.name, sound: x.sound || null, settings: x.settings || [], moods: x.moods || [], length: null, channel: null, addedAt: x.addedAt || null, start: x.start, end: x.end,
+  ...(x.audio ? { upload: true, status: 'ready', videoId: null, audio: x.audio, seconds: x.seconds, peaks: x.peaks } : {}) })
 const details = (body = {}) => ({
   ...('sound' in body ? { sound: LIBRARY_OPTIONS.sounds.includes(body.sound) ? body.sound : null } : {}),
   ...('settings' in body ? { settings: LIBRARY_OPTIONS.settings.filter((o) => (body.settings || []).includes(o)) } : {}),
@@ -94,7 +94,7 @@ function scheduleEnd(state) {
   const sessionId = state.current.sessionId
   endTimer = setTimeout(() => {
     updatePlayer((s) => { if (s.current?.sessionId === sessionId && s.playing) advance(s) })
-  }, Math.max(0, (state.current.duration - currentPosition(state)) * 1000) + END_GRACE_MS)
+  }, Math.max(0, (state.current.duration - currentPosition(state)) * 1000) + endGrace(state))
 }
 async function updatePlayer(fn) {
   const { value, result } = await change('player', defaultState, fn)
@@ -109,7 +109,7 @@ if (isDemo()) read('player', defaultState).then(scheduleEnd).catch(() => {})
 // the duration, as the YouTube player tells it (demo/socket.js: 'player:duration')
 export function reportDuration({ sessionId, duration } = {}) {
   if (!(duration > 0 && duration < 24 * 3600)) return
-  updatePlayer((s) => { if (s.current?.sessionId === sessionId && !s.current.duration) s.current.duration = duration })
+  updatePlayer((s) => { if (s.current?.sessionId === sessionId) setLength(s, duration) })
 }
 
 async function fetchTitle(videoId) {
@@ -118,10 +118,38 @@ async function fetchTitle(videoId) {
     return r.ok ? (await r.json()).title || videoId : videoId
   } catch { return videoId }
 }
+const BAD_TRIM = 'The end must be at least a second after the start, and both inside the track'
 async function resolveVideo(body = {}) {
+  if (body.trackId) {
+    const t = ((await read('player', defaultState)).saved || []).find((x) => x.id === body.trackId && x.audio)
+    return t ? { trackId: t.id, title: t.name, audio: t.audio, seconds: t.seconds, start: t.start, end: t.end } : null
+  }
   const videoId = parseVideoId(body.url || body.videoId)
   if (!videoId) return null
-  return { videoId, title: (body.title || '').trim() || await fetchTitle(videoId) }
+  return { videoId, title: (body.title || '').trim() || await fetchTitle(videoId), ...cleanTrim(body) }
+}
+
+// ---- music added to the library: the file as it is — a video too, the browser plays its sound alone ----------------
+const MAX_MUSIC = 200 * 1024 * 1024
+const MAX_WAVEFORM = 40 * 1024 * 1024 // beyond it, decoding the whole file would need too much memory
+const PEAKS = 300
+function lengthOf(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file)
+    const el = new Audio()
+    const done = (fn, v) => { URL.revokeObjectURL(url); fn(v) }
+    el.onloadedmetadata = () => (Number.isFinite(el.duration) && el.duration > 0 ? done(resolve, el.duration) : done(reject, new Error('no length')))
+    el.onerror = () => done(reject, new Error('not playable'))
+    el.src = url
+  })
+}
+async function peaksOf(file) {
+  if (file.size > MAX_WAVEFORM) return []
+  const samples = (await new OfflineAudioContext(1, 1, 8000).decodeAudioData(await file.arrayBuffer())).getChannelData(0)
+  const peaks = new Array(PEAKS).fill(0)
+  samples.forEach((v, i) => { const bar = Math.floor((i / samples.length) * PEAKS); if (Math.abs(v) > peaks[bar]) peaks[bar] = Math.abs(v) })
+  const top = Math.max(...peaks) || 1
+  return peaks.map((p) => Math.round((p / top) * 100))
 }
 
 // ---- pictures added to the library -------------------------------------------------------------------------------
@@ -260,6 +288,21 @@ async function route(method, path, body) {
       emit('library:changed', { at: Date.now() })
       return ok({ data: track(item) }, 201)
     }
+    if (M === 'POST' && action === 'uploads') {
+      const file = body instanceof FormData ? body.get('file') : null
+      if (!file) return fail(400, 'No file uploaded')
+      if (file.size > MAX_MUSIC) return fail(413, 'The file is too large for the demo (200 MB at most)')
+      let seconds
+      try { seconds = await lengthOf(file) } catch { return fail(400, 'This browser can\'t play the file') }
+      const peaks = await peaksOf(file).catch(() => null)
+      if (!peaks) return fail(400, 'There is no sound in this file')
+      const fileId = `${Date.now().toString(36)}${newId()}`
+      await db.putFile(fileId, file)
+      const item = { id: newId(), name: file.name.replace(/\.[^.]+$/, '') || file.name, audio: TOKEN + fileId, seconds, peaks, addedAt: new Date().toISOString() }
+      await updatePlayer((s) => { s.saved.push(item) })
+      emit('library:changed', { at: Date.now() })
+      return ok({ data: track(item) }, 201)
+    }
     if (M === 'POST' && action === 'play') return send(await updatePlayer((s) => {
       if (!s.current) return
       s.position = currentPosition(s)
@@ -298,13 +341,34 @@ async function route(method, path, body) {
     if (id === 'saved' && M === 'PUT') {
       const name = (body?.name ?? '').trim()
       if (body && 'name' in body && !name) return fail(400, 'Name is required')
-      const r = await updatePlayer((s) => { const it = s.saved.find((x) => x.id === sub); if (it) Object.assign(it, name ? { name } : {}, details(body)); return it ? track(it) : null })
+      const r = await updatePlayer((s) => {
+        const it = s.saved.find((x) => x.id === sub)
+        if (!it) return null
+        if ('start' in body || 'end' in body) {
+          const trim = cleanTrim(body, it.seconds)
+          if (!trim) return { badTrim: true }
+          delete it.start; delete it.end
+          Object.assign(it, trim)
+        }
+        Object.assign(it, name ? { name } : {}, details(body))
+        return track(it)
+      })
+      if (r.result?.badTrim) return fail(400, BAD_TRIM)
       if (!r.result) return fail(404, 'Saved link not found')
       emit('library:changed', { at: Date.now() })
       return ok({ data: r.result })
     }
     if (id === 'saved' && M === 'DELETE') {
-      await updatePlayer((s) => { s.saved = s.saved.filter((x) => x.id !== sub) })
+      const { result: gone } = await updatePlayer((s) => {
+        const it = s.saved.find((x) => x.id === sub)
+        s.saved = s.saved.filter((x) => x.id !== sub)
+        if (it?.audio) {
+          s.queue = s.queue.filter((q) => q.trackId !== sub)
+          if (s.current?.trackId === sub) Object.assign(s, { current: null, playing: false, position: 0, updatedAt: Date.now() })
+        }
+        return it
+      })
+      if (gone?.audio) await db.deleteFile(gone.audio.slice(TOKEN.length))
       emit('library:changed', { at: Date.now() })
       return ok({})
     }

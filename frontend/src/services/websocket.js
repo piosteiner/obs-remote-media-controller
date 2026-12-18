@@ -107,7 +107,7 @@ class WebSocketService {
     // the player's library changed (saved, changed, deleted — on any device): pages read it again
     this.socket.on('library:changed', () => window.dispatchEvent(new Event('library:changed')))
 
-    // Shared YouTube player
+    // Shared player
     this.socket.on('player:state', (state) => {
       useStore.getState().setPlayer(state)
     })

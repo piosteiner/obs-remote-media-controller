@@ -95,9 +95,14 @@ export const imagesAPI = {
   delete: (id) => api.delete(`/images/${id}`),
 }
 
+const trackRef = (t) => (t.upload ? { trackId: t.id } : { url: t.videoId, title: t.title, start: t.start, end: t.end })
+
 export const playerAPI = {
   get: () => api.get('/player'),
   load: (url, title) => api.post('/player/load', { url, title }),
+  // a track of the library: an uploaded one by its id (its trim is the server's), a link with its trim
+  loadTrack: (t) => api.post('/player/load', trackRef(t)),
+  queueTrack: (t) => api.post('/player/queue', trackRef(t)),
   play: () => api.post('/player/play'),
   pause: () => api.post('/player/pause'),
   seek: (position) => api.post('/player/seek', { position }),
@@ -112,6 +117,16 @@ export const playerAPI = {
   // the library: the Grimoire's music section (backend/src/services/musicLibrary.js)
   library: (fresh) => api.get('/player/library', { params: fresh ? { fresh: 1 } : {} }),
   save: (url, name, details = {}) => api.post('/player/saved', { url, name, ...details }),
+  // a music file, or a video whose sound is taken out; onProgress(0–1)
+  upload: (file, onProgress) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    return api.post('/player/uploads', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 0, // a long video on a slow connection
+      onUploadProgress: (e) => { if (e.total) onProgress?.(e.loaded / e.total) },
+    })
+  },
   updateSaved: (id, patch) => api.put(`/player/saved/${id}`, patch),
   removeSaved: (id) => api.delete(`/player/saved/${id}`),
 }
