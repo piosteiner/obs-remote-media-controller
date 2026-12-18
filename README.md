@@ -24,7 +24,8 @@ without the players being distracted by sudden changes.
 - **Library** — upload, paste, add by URL; thumbnails; images from the **Adenai map**'s media library (search,
   category, tags) can be picked directly and are shown from there, not copied.
 - **Scenes** — save and load all slots, quick images and rotations included (one scene per session).
-- **Player** — YouTube links and uploaded music, played in sync on every device. Its library is the Grimoire's music
+- **Player** — two players at once, **music** and **ambience**, each with its own queue, repeat and volume (shared by
+  every device; iPhones and iPads play at their own). YouTube links and uploaded music, in sync on every device. Its library is the Grimoire's music
   section plus the uploads: music files, or videos whose sound is taken out (ffmpeg, in the background; stored as
   `.m4a` in `uploads/music/`, listed in `data/music.json`). Every track can be trimmed: only a start and an end are
   kept, the file stays whole. Uploads are listed for holders of the admin key only.

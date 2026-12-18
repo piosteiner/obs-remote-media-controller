@@ -97,23 +97,29 @@ export const imagesAPI = {
 
 const trackRef = (t) => (t.upload ? { trackId: t.id } : { url: t.videoId, title: t.title, start: t.start, end: t.end })
 
-export const playerAPI = {
-  get: () => api.get('/player'),
-  load: (url, title) => api.post('/player/load', { url, title }),
+// one of the two players (shared/player.mjs DECKS)
+const deckAPI = (base) => ({
+  get: () => api.get(base),
+  load: (url, title) => api.post(`${base}/load`, { url, title }),
   // a track of the library: an uploaded one by its id (its trim is the server's), a link with its trim
-  loadTrack: (t) => api.post('/player/load', trackRef(t)),
-  queueTrack: (t) => api.post('/player/queue', trackRef(t)),
-  play: () => api.post('/player/play'),
-  pause: () => api.post('/player/pause'),
-  seek: (position) => api.post('/player/seek', { position }),
-  next: () => api.post('/player/next'),
-  stop: () => api.post('/player/stop'),
-  setRepeat: (mode) => api.put('/player/repeat', { mode }),
-  queueAdd: (url, title) => api.post('/player/queue', { url, title }),
-  queuePlay: (id) => api.post(`/player/queue/${id}/play`),
-  queueMove: (id, direction) => api.post(`/player/queue/${id}/move`, { direction }),
-  queueRemove: (id) => api.delete(`/player/queue/${id}`),
-  queueClear: () => api.delete('/player/queue'),
+  loadTrack: (t) => api.post(`${base}/load`, trackRef(t)),
+  queueTrack: (t) => api.post(`${base}/queue`, trackRef(t)),
+  play: () => api.post(`${base}/play`),
+  pause: () => api.post(`${base}/pause`),
+  seek: (position) => api.post(`${base}/seek`, { position }),
+  next: () => api.post(`${base}/next`),
+  stop: () => api.post(`${base}/stop`),
+  setRepeat: (mode) => api.put(`${base}/repeat`, { mode }),
+  queueAdd: (url, title) => api.post(`${base}/queue`, { url, title }),
+  queuePlay: (id) => api.post(`${base}/queue/${id}/play`),
+  queueMove: (id, direction) => api.post(`${base}/queue/${id}/move`, { direction }),
+  queueRemove: (id) => api.delete(`${base}/queue/${id}`),
+  queueClear: () => api.delete(`${base}/queue`),
+  setVolume: (volume) => api.put(`${base}/volume`, { volume }),
+})
+
+export const playerAPI = {
+  ...deckAPI('/player'),
   // the library: the Grimoire's music section (backend/src/services/musicLibrary.js)
   library: (fresh) => api.get('/player/library', { params: fresh ? { fresh: 1 } : {} }),
   save: (url, name, details = {}) => api.post('/player/saved', { url, name, ...details }),
@@ -130,6 +136,9 @@ export const playerAPI = {
   updateSaved: (id, patch) => api.put(`/player/saved/${id}`, patch),
   removeSaved: (id) => api.delete(`/player/saved/${id}`),
 }
+
+// the ambience player; the library is the same
+export const ambienceAPI = { ...playerAPI, ...deckAPI('/player/ambience') }
 
 export const systemAPI = {
   health: () => api.get('/health'),

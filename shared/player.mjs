@@ -6,12 +6,23 @@
 // kept. position and duration are the trimmed part's: 0 is its start.
 const REPEAT_MODES = ['off', 'one', 'all'];
 
-const defaultState = () => ({
+// Two players side by side, each with its own track, queue, repeat and volume (0–100, the same on every device):
+// music, and ambience below it — quieter and repeating unless changed. event: how its state is announced
+const DECKS = {
+  music: { event: 'player:state', repeat: 'off', volume: 100 },
+  ambience: { event: 'ambience:state', repeat: 'one', volume: 50 },
+};
+const deckOf = (name) => (Object.hasOwn(DECKS, name) ? name : 'music');
+// a volume as asked → 0–100, or null
+const cleanVolume = (v) => (typeof v === 'number' && v >= 0 && v <= 100 ? Math.round(v) : null);
+
+const defaultState = (deck = 'music') => ({
   current: null,      // { sessionId, title, duration, ...source }
   playing: false,
   position: 0,        // seconds at updatedAt
   updatedAt: Date.now(),
-  repeat: 'off',
+  repeat: DECKS[deck].repeat,
+  volume: DECKS[deck].volume,
   queue: [],          // [{ id, title, ...source }]
   saved: []           // [{ id, name, videoId, title }]
 });
@@ -107,4 +118,4 @@ function advance(state) {
   }
 }
 
-export { REPEAT_MODES, defaultState, newId, parseVideoId, currentPosition, cleanTrim, setLength, endGrace, startVideo, advance };
+export { REPEAT_MODES, DECKS, deckOf, cleanVolume, defaultState, newId, parseVideoId, currentPosition, cleanTrim, setLength, endGrace, startVideo, advance };

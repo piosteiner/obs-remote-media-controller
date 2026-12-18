@@ -1,7 +1,20 @@
-import { playerAPI } from './api'
+import { playerAPI, ambienceAPI } from './api'
 import websocketService from './websocket'
 import useStore from '../store'
 import useToastStore from '../store/toast'
+
+// The two players, heard at the same time. key: where its state is in the store
+export const DECKS = {
+  music: { label: 'Music', key: 'player', api: playerAPI },
+  ambience: { label: 'Ambience', key: 'ambience', api: ambienceAPI },
+}
+export const useDeck = (deck) => useStore((s) => s[DECKS[deck].key])
+// where a track of the library belongs, by its sound
+export const deckFor = (track) => (track.sound === 'Ambience' ? 'ambience' : 'music')
+export const otherDeck = (deck) => (deck === 'music' ? 'ambience' : 'music')
+
+// iPhones and iPads play media at the device's volume only: pages can't change it
+export const canSetVolume = (() => { const el = new Audio(); el.volume = 0.5; return el.volume === 0.5 })()
 
 // Position on the shared timeline right now (seconds)
 export function expectedPosition(state) {
@@ -37,10 +50,10 @@ export const thumbnailFor = (videoId) => `https://i.ytimg.com/vi/${videoId}/mqde
 // Run a player API call and apply the returned state right away
 // (the socket broadcast follows, but this keeps the clicking device snappy); the library's calls return tracks, not
 // the state
-export async function playerAction(call, errorMessage = 'Player action failed') {
+export async function playerAction(call, errorMessage = 'Player action failed', deck = 'music') {
   try {
-    const result = await call(playerAPI)
-    if (result?.success && result.data?.queue) useStore.getState().setPlayer(result.data)
+    const result = await call(DECKS[deck].api)
+    if (result?.success && result.data?.queue) useStore.getState().setDeck(DECKS[deck].key, result.data)
     return result
   } catch (error) {
     useToastStore.getState().error(error?.error?.message || errorMessage)

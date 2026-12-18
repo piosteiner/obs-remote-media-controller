@@ -1,9 +1,9 @@
 // The demo's socket (demo/mode.js): what services/websocket.js expects of socket.io — on, emit, timeout().emit,
 // connected, disconnect/connect — fed by the demo's server (demo/server.js) instead of a connection. Like the real
-// server, a new connection gets the player's state; the clock is this browser's.
+// server, a new connection gets the players' states; the clock is this browser's.
 import { on as listen, playerState, reportDuration } from './server'
 
-const EVENTS = ['slot:updated', 'scene:loaded', 'player:state', 'library:changed']
+const EVENTS = ['slot:updated', 'scene:loaded', 'player:state', 'ambience:state', 'library:changed']
 
 export function demoSocket() {
   const handlers = new Map()
@@ -28,6 +28,7 @@ export function demoSocket() {
         socket.connected = true
         fire('connect')
         fire('player:state', await playerState())
+        fire('ambience:state', await playerState('ambience'))
       }, 0)
       return socket
     },

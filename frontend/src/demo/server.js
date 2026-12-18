@@ -4,7 +4,7 @@
 // &demo=1). Pictures added to the library are kept as files there; in the state they are tokens
 // ("obs-demo-file:<id>"), which every page turns into its own blob: address (toClient) and back (fromClient).
 import { applySlotUpdate, clearSlot } from '../../../shared/slotState.mjs'
-import { REPEAT_MODES, defaultState, newId, parseVideoId, currentPosition, cleanTrim, setLength, endGrace, startVideo, advance } from '../../../shared/player.mjs'
+import { REPEAT_MODES, DECKS, deckOf, cleanVolume, defaultState, newId, parseVideoId, currentPosition, cleanTrim, setLength, endGrace, startVideo, advance } from '../../../shared/player.mjs'
 import * as db from './db'
 import { isDemo } from './mode'
 
@@ -41,7 +41,8 @@ function emit(event, data) {
 }
 channel?.addEventListener('message', (e) => {
   deliver(e.data.event, e.data.data)
-  if (e.data.event === 'player:state') scheduleEnd(e.data.data) // another tab changed the player: its end here too
+  const deck = Object.keys(DECKS).find((d) => DECKS[d].event === e.data.event)
+  if (deck) scheduleEnd(e.data.data, deck) // another tab changed the player: its end here too
 })
 
 // ---- pictures: tokens ↔ this page's blob: addresses -------------------------------------------------------------
@@ -87,29 +88,30 @@ async function change(key, fallback, fn) {
 const read = async (key, fallback) => (await db.getState(key)) ?? fallback()
 
 // ---- the player's end: the next video when one ends (every tab keeps a timer; the session id lets only one act) ---
-let endTimer = null
-function scheduleEnd(state) {
-  clearTimeout(endTimer)
+const endTimers = {} // one per player: music, ambience
+function scheduleEnd(state, deck = 'music') {
+  clearTimeout(endTimers[deck])
   if (!state?.playing || !state.current?.duration) return
   const sessionId = state.current.sessionId
-  endTimer = setTimeout(() => {
-    updatePlayer((s) => { if (s.current?.sessionId === sessionId && s.playing) advance(s) })
+  endTimers[deck] = setTimeout(() => {
+    updatePlayer((s) => { if (s.current?.sessionId === sessionId && s.playing) advance(s) }, deck)
   }, Math.max(0, (state.current.duration - currentPosition(state)) * 1000) + endGrace(state))
 }
-async function updatePlayer(fn) {
-  const { value, result } = await change('player', defaultState, fn)
-  const state = { ...JSON.parse(JSON.stringify(value)), serverTime: Date.now() }
-  scheduleEnd(state)
-  emit('player:state', state)
+const stateKey = (deck) => (deck === 'ambience' ? 'ambience' : 'player') // the library is in the music player's
+async function updatePlayer(fn, deck = 'music') {
+  const { value, result } = await change(stateKey(deck), () => defaultState(deck), fn)
+  const state = { volume: 100, ...JSON.parse(JSON.stringify(value)), serverTime: Date.now() }
+  scheduleEnd(state, deck)
+  emit(DECKS[deck].event, state)
   return { state, result }
 }
-export const playerState = async () => ({ ...(await read('player', defaultState)), serverTime: Date.now() })
-if (isDemo()) read('player', defaultState).then(scheduleEnd).catch(() => {})
+export const playerState = async (deck = 'music') => ({ volume: 100, ...(await read(stateKey(deck), () => defaultState(deck))), serverTime: Date.now() })
+if (isDemo()) for (const deck of Object.keys(DECKS)) playerState(deck).then((s) => scheduleEnd(s, deck)).catch(() => {})
 
 // the duration, as the YouTube player tells it (demo/socket.js: 'player:duration')
-export function reportDuration({ sessionId, duration } = {}) {
+export function reportDuration({ sessionId, duration, deck } = {}) {
   if (!(duration > 0 && duration < 24 * 3600)) return
-  updatePlayer((s) => { if (s.current?.sessionId === sessionId) setLength(s, duration) })
+  updatePlayer((s) => { if (s.current?.sessionId === sessionId) setLength(s, duration) }, deckOf(deck))
 }
 
 async function fetchTitle(videoId) {
@@ -273,15 +275,18 @@ async function route(method, path, body) {
   }
 
   if (area === 'player') {
+    const deck = p[1] === 'ambience' ? 'ambience' : 'music'
+    const [id, sub, subId] = p.slice(deck === 'ambience' ? 2 : 1)
+    const update = (fn) => updatePlayer(fn, deck)
     const send = ({ state }) => ok({ data: state })
     const action = [id, sub, subId].filter(Boolean).join('/')
-    if (M === 'GET' && !id) return ok({ data: await playerState() })
+    if (M === 'GET' && !id) return ok({ data: await playerState(deck) })
     if (M === 'GET' && id === 'library') return ok({ data: { tracks: ((await read('player', defaultState)).saved || []).map(track), options: LIBRARY_OPTIONS } })
     if (M === 'POST' && (action === 'load' || action === 'queue' || action === 'saved')) {
       const video = await resolveVideo(body)
       if (!video) return fail(400, 'Not a valid YouTube link')
-      if (action === 'load') return send(await updatePlayer((s) => startVideo(s, video)))
-      if (action === 'queue') return send(await updatePlayer((s) => { if (!s.current) startVideo(s, video); else s.queue.push({ id: newId(), ...video }) }))
+      if (action === 'load') return send(await update((s) => startVideo(s, video)))
+      if (action === 'queue') return send(await update((s) => { if (!s.current) startVideo(s, video); else s.queue.push({ id: newId(), ...video }) }))
       const name = (body.name || '').trim() || video.title
       const item = { id: newId(), name, ...video, ...details(body), addedAt: new Date().toISOString() }
       await updatePlayer((s) => { s.saved.push(item) })
@@ -303,36 +308,41 @@ async function route(method, path, body) {
       emit('library:changed', { at: Date.now() })
       return ok({ data: track(item) }, 201)
     }
-    if (M === 'POST' && action === 'play') return send(await updatePlayer((s) => {
+    if (M === 'POST' && action === 'play') return send(await update((s) => {
       if (!s.current) return
       s.position = currentPosition(s)
       if (s.current.duration && s.position >= s.current.duration - 0.5) s.position = 0
       s.playing = true; s.updatedAt = Date.now()
     }))
-    if (M === 'POST' && action === 'pause') return send(await updatePlayer((s) => {
+    if (M === 'POST' && action === 'pause') return send(await update((s) => {
       if (!s.current) return
       s.position = currentPosition(s); s.playing = false; s.updatedAt = Date.now()
     }))
     if (M === 'POST' && action === 'seek') {
       const position = Number(body?.position)
       if (!Number.isFinite(position) || position < 0) return fail(400, 'Invalid position')
-      return send(await updatePlayer((s) => { if (!s.current) return; s.position = s.current.duration ? Math.min(position, s.current.duration) : position; s.updatedAt = Date.now() }))
+      return send(await update((s) => { if (!s.current) return; s.position = s.current.duration ? Math.min(position, s.current.duration) : position; s.updatedAt = Date.now() }))
     }
-    if (M === 'POST' && action === 'next') return send(await updatePlayer((s) => { const r = s.repeat; if (r === 'one') s.repeat = 'off'; advance(s); s.repeat = r }))
-    if (M === 'POST' && action === 'stop') return send(await updatePlayer((s) => { s.current = null; s.playing = false; s.position = 0; s.updatedAt = Date.now() }))
+    if (M === 'POST' && action === 'next') return send(await update((s) => { const r = s.repeat; if (r === 'one') s.repeat = 'off'; advance(s); s.repeat = r }))
+    if (M === 'POST' && action === 'stop') return send(await update((s) => { s.current = null; s.playing = false; s.position = 0; s.updatedAt = Date.now() }))
     if (M === 'PUT' && action === 'repeat') {
       if (!REPEAT_MODES.includes(body?.mode)) return fail(400, 'Repeat must be off, one or all')
-      return send(await updatePlayer((s) => { s.repeat = body.mode }))
+      return send(await update((s) => { s.repeat = body.mode }))
     }
-    if (id === 'queue' && M === 'DELETE' && !sub) return send(await updatePlayer((s) => { s.queue = [] }))
-    if (id === 'queue' && M === 'DELETE') return send(await updatePlayer((s) => { s.queue = s.queue.filter((q) => q.id !== sub) }))
+    if (M === 'PUT' && action === 'volume') {
+      const volume = cleanVolume(body?.volume)
+      if (volume === null) return fail(400, 'Volume must be 0 to 100')
+      return send(await update((s) => { s.volume = volume }))
+    }
+    if (id === 'queue' && M === 'DELETE' && !sub) return send(await update((s) => { s.queue = [] }))
+    if (id === 'queue' && M === 'DELETE') return send(await update((s) => { s.queue = s.queue.filter((q) => q.id !== sub) }))
     if (id === 'queue' && subId === 'play') {
-      const r = await updatePlayer((s) => { const i = s.queue.findIndex((q) => q.id === sub); if (i === -1) return false; startVideo(s, s.queue.splice(i, 1)[0]); return true })
+      const r = await update((s) => { const i = s.queue.findIndex((q) => q.id === sub); if (i === -1) return false; startVideo(s, s.queue.splice(i, 1)[0]); return true })
       return r.result ? send(r) : fail(404, 'Queue item not found')
     }
     if (id === 'queue' && subId === 'move') {
       const offset = body?.direction === 'up' ? -1 : 1
-      return send(await updatePlayer((s) => {
+      return send(await update((s) => {
         const i = s.queue.findIndex((q) => q.id === sub); const t = i + offset
         if (i === -1 || t < 0 || t >= s.queue.length) return
         ;[s.queue[i], s.queue[t]] = [s.queue[t], s.queue[i]]
@@ -362,12 +372,12 @@ async function route(method, path, body) {
       const { result: gone } = await updatePlayer((s) => {
         const it = s.saved.find((x) => x.id === sub)
         s.saved = s.saved.filter((x) => x.id !== sub)
-        if (it?.audio) {
-          s.queue = s.queue.filter((q) => q.trackId !== sub)
-          if (s.current?.trackId === sub) Object.assign(s, { current: null, playing: false, position: 0, updatedAt: Date.now() })
-        }
         return it
       })
+      if (gone?.audio) for (const d of Object.keys(DECKS)) await updatePlayer((s) => {
+        s.queue = s.queue.filter((q) => q.trackId !== sub)
+        if (s.current?.trackId === sub) Object.assign(s, { current: null, playing: false, position: 0, updatedAt: Date.now() })
+      }, d)
       if (gone?.audio) await db.deleteFile(gone.audio.slice(TOKEN.length))
       emit('library:changed', { at: Date.now() })
       return ok({})

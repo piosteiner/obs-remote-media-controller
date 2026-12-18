@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Play, ListPlus, Edit2, Trash2, Search, ExternalLink, RotateCw } from 'lucide-react'
+import { Play, ListPlus, CloudRain, Music, Edit2, Trash2, Search, ExternalLink, RotateCw } from 'lucide-react'
 import TrackThumb from './TrackThumb'
 import TrimEditor, { validTrim } from './TrimEditor'
 import Modal from '../common/Modal'
 import useToastStore from '../../store/toast'
 import { playerAPI } from '../../services/api'
-import { playerAction, formatTime } from '../../services/player'
+import { DECKS, deckFor, otherDeck, playerAction, formatTime } from '../../services/player'
 import { isDemo } from '../../demo/mode'
 
 const SORTS = [['name', 'Name A–Z'], ['new', 'Newest first'], ['sound', 'Sound']]
@@ -19,6 +19,7 @@ const chip = (on) => `px-2.5 py-0.5 rounded-full text-xs border transition-color
  * The player's library — the Grimoire's music section (grimoire.piogino.ch/music; in the demo, this browser's): search,
  * sort, filters by sound, setting and mood (all chosen ones must fit), and per track play now, queue, edit, delete.
  * Uploaded tracks are in the same list (kept on the controller's server); every track can be trimmed in its editor.
+ * Ambience plays in the ambience player, everything else in the music one; either can be played in the other.
  * Reads it again when any device changes it ('library:changed'). editRequest: a track to open in the editor (a link
  * just saved from the form above).
  */
@@ -106,7 +107,7 @@ function MusicLibrary({ editRequest }) {
               : (
                 <ul className="space-y-2 max-h-[70vh] overflow-y-auto pr-1">
                   {shown.map((t) => (
-                    <li key={t.id} className="flex items-center gap-3 p-2 rounded-lg border border-gray-100 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700">
+                    <li key={t.id} className="flex flex-wrap sm:flex-nowrap items-center gap-x-3 p-2 rounded-lg border border-gray-100 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700">
                       <TrackThumb videoId={t.videoId} className="w-20" />
                       <div className="flex-1 min-w-0">
                         <p className="text-sm font-medium text-gray-900 dark:text-gray-100 truncate" title={t.name}>{t.name}</p>
@@ -118,9 +119,10 @@ function MusicLibrary({ editRequest }) {
                           {[t.sound, [...t.settings, ...t.moods].join(', '), lengthOf(t)].filter(Boolean).join(' · ') || 'no details yet'}
                         </p>}
                       </div>
-                      <div className="flex items-center">
-                        <IconButton title="Play now" disabled={!playable(t)} onClick={() => playerAction((api) => api.loadTrack(t))}><Play className="w-4 h-4" /></IconButton>
-                        <IconButton title="Add to queue" disabled={!playable(t)} onClick={() => playerAction((api) => api.queueTrack(t))}><ListPlus className="w-4 h-4" /></IconButton>
+                      <div className="flex items-center justify-end w-full sm:w-auto">
+                        <IconButton title={`Play now as ${name(deckFor(t))}`} disabled={!playable(t)} onClick={() => play(t, deckFor(t))}><Play className="w-4 h-4" /></IconButton>
+                        <IconButton title={`Play as ${name(otherDeck(deckFor(t)))} instead`} disabled={!playable(t)} onClick={() => play(t, otherDeck(deckFor(t)))}>{deckFor(t) === 'music' ? <CloudRain className="w-4 h-4" /> : <Music className="w-4 h-4" />}</IconButton>
+                        <IconButton title={`Add to the ${name(deckFor(t))} queue`} disabled={!playable(t)} onClick={() => playerAction((api) => api.queueTrack(t), undefined, deckFor(t))}><ListPlus className="w-4 h-4" /></IconButton>
                         <IconButton title="Edit name, sound, setting and mood, or trim" onClick={() => setEditing(t)}><Edit2 className="w-4 h-4" /></IconButton>
                         <IconButton title="Delete from the library" danger onClick={() => remove(t)}><Trash2 className="w-4 h-4" /></IconButton>
                       </div>
@@ -134,6 +136,8 @@ function MusicLibrary({ editRequest }) {
   )
 }
 
+const name = (deck) => DECKS[deck].label.toLowerCase()
+const play = (t, deck) => playerAction((api) => api.loadTrack(t), undefined, deck)
 const playable = (t) => !t.upload || t.status === 'ready'
 // how long it plays: an upload's is known; a trimmed link's says from where to where
 const lengthOf = (t) => {

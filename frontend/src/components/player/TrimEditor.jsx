@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Play, Pause, SkipForward } from 'lucide-react'
-import useStore from '../../store'
-import { expectedPosition, formatClock, parseClock } from '../../services/player'
+import { useDeck, expectedPosition, formatClock, parseClock } from '../../services/player'
 
 const MIN_PART = 1 // seconds, as the server (shared/player.mjs)
 const smallButton = 'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-gray-300 dark:border-gray-600 text-xs text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-40'
@@ -48,9 +47,9 @@ function TrimEditor({ track, start, end, onChange }) {
     el.play().catch(() => {})
   }
 
-  // where "here" is: the preview, or the shared player when it plays this video
-  const player = useStore((s) => s.player)
-  const onAir = !track.audio && player?.current?.videoId === track.videoId ? player : null
+  // where "here" is: the preview, or the shared player that plays this video
+  const decks = [useDeck('music'), useDeck('ambience')]
+  const onAir = track.audio ? null : decks.find((d) => d?.current?.videoId === track.videoId)
   const here = () => Math.round((onAir ? (onAir.current.start || 0) + expectedPosition(onAir) : at) * 10) / 10
   const hasHere = onAir || (track.audio && at !== null)
 

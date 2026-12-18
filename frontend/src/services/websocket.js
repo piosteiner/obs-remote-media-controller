@@ -107,9 +107,12 @@ class WebSocketService {
     // the player's library changed (saved, changed, deleted — on any device): pages read it again
     this.socket.on('library:changed', () => window.dispatchEvent(new Event('library:changed')))
 
-    // Shared player
+    // Shared players
     this.socket.on('player:state', (state) => {
-      useStore.getState().setPlayer(state)
+      useStore.getState().setDeck('player', state)
+    })
+    this.socket.on('ambience:state', (state) => {
+      useStore.getState().setDeck('ambience', state)
     })
 
     // Error events
@@ -147,8 +150,8 @@ class WebSocketService {
     return Date.now() + this.clockOffset
   }
 
-  reportDuration(sessionId, duration) {
-    this.socket?.emit('player:duration', { sessionId, duration })
+  reportDuration(sessionId, duration, deck) {
+    this.socket?.emit('player:duration', { sessionId, duration, deck })
   }
 
   ping() {

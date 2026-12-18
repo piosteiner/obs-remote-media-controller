@@ -11,8 +11,9 @@ const useStore = create((set, get) => ({
   // Images library
   images: [],
   
-  // Shared player state (from the server)
+  // Shared players' states (from the server): music, ambience
   player: null,
+  ambience: null,
 
   // The slot the keyboard shortcuts work on (components/control/QuickSlots.jsx): the last one used
   activeSlot: 1,
@@ -34,7 +35,7 @@ const useStore = create((set, get) => ({
   
   setSlots: (slots) => set({ slots }),
 
-  setPlayer: (player) => set({ player }),
+  setDeck: (key, state) => set({ [key]: state }),
   
   // no image, no rotation — the prepared quick images stay (as on the server)
   clearSlot: (slotId) => set((state) => ({
