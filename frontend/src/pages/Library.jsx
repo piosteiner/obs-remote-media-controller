@@ -377,13 +377,10 @@ function Library() {
       
       if (result.success) {
         // Update the image in the store
-        const updatedImages = images.map(img => 
-          img.id === imageToRename.id 
-            ? { ...img, originalName: newImageName.trim() }
-            : img
-        )
-        setImages(updatedImages)
-        
+        // the same picture of the Grimoire's can be in the library twice: one name
+        const same = (img) => img.id === imageToRename.id || (img.grimoireId && img.grimoireId === imageToRename.grimoireId)
+        setImages(images.map(img => (same(img) ? { ...img, originalName: result.data.originalName } : img)))
+
         useToastStore.getState().success('Image renamed successfully')
         setShowRenameModal(false)
         setImageToRename(null)
@@ -391,7 +388,7 @@ function Library() {
       }
     } catch (error) {
       console.error('Failed to rename image:', error)
-      useToastStore.getState().error('Failed to rename image')
+      useToastStore.getState().error(error.error?.message || 'Failed to rename image')
     }
   }
 

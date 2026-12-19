@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs').promises;
 const crypto = require('crypto');
 const dataStorage = require('../services/storage');
+const pictureNames = require('../services/pictureNames');
 
 // Ensure uploads directory exists
 // OBS_UPLOADS_DIR: another folder (a test server); else backend/uploads
@@ -36,6 +37,7 @@ const upload = multer({
 
 // Get all images
 router.get('/', async (req, res) => {
+  await pictureNames.inStep();
   const images = await dataStorage.getImages();
   res.json({
     success: true,
@@ -44,8 +46,7 @@ router.get('/', async (req, res) => {
 });
 
 // Upload image — into the Grimoire's image library (2026-12-07: one library for every place; grimoire.piogino.ch),
-// with this server's media key: in no campaign, players only, so a campaign can take it into its set (the Adenai
-// CMS: "From the Grimoire"). This library keeps an entry for it; the display gets the files through this server
+// with this server's media key: in no campaign, players only; Adenai's CMS takes it into its set by itself. This library keeps an entry for it; the display gets the files through this server
 // (routes/adenaiMedia.js — a picture in this library counts as in use). Deleting the entry here leaves the picture
 // in the Grimoire. The Grimoire away: the upload fails, nothing is kept only here.
 const GRIMOIRE = (process.env.GRIMOIRE_URL || 'https://grimoire.piogino.ch').replace(/\/+$/, '');
@@ -76,7 +77,7 @@ router.post('/upload', upload.single('image'), async (req, res) => {
     const shown = g.sizes.large || g.sizes.original || g.sizes.medium;
     const imageData = {
       id: Date.now(),
-      originalName: req.file.originalname,
+      originalName: g.title || req.file.originalname, // the picture's name (services/pictureNames.js)
       url: via(shown),
       thumbnailUrl: via(g.sizes.small || g.sizes.thumbnail),
       width: shown?.width,
@@ -132,7 +133,8 @@ router.post('/url', async (req, res) => {
   });
 });
 
-// Update image (rename, etc.)
+// Rename an image — a picture of the Grimoire's: there too, and so in the campaigns (services/pictureNames.js); the
+// Grimoire away: not renamed, so the names never drift apart
 router.put('/:id', async (req, res) => {
   const imageId = parseInt(req.params.id);
   const { originalName, name } = req.body;
@@ -144,11 +146,15 @@ router.put('/:id', async (req, res) => {
     });
   }
 
-  const updates = {};
-  if (originalName) updates.originalName = originalName;
-  if (name) updates.originalName = name; // Support both 'name' and 'originalName' fields
-
-  const updatedImage = await dataStorage.updateImage(imageId, updates);
+  const newName = String(name || originalName).trim().slice(0, 200); // Support both 'name' and 'originalName' fields
+  if (!newName) return res.status(400).json({ success: false, error: { message: 'originalName or name is required' } });
+  const image = (await dataStorage.getImages()).find((i) => i.id === imageId);
+  try {
+    if (image) await pictureNames.rename(image, newName);
+  } catch (error) {
+    return res.status(502).json({ success: false, error: { message: `Not renamed: ${error.message}` } });
+  }
+  const updatedImage = await dataStorage.updateImage(imageId, { originalName: newName });
 
   if (!updatedImage) {
     return res.status(404).json({

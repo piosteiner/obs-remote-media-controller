@@ -1,5 +1,5 @@
 // The campaigns' pictures: the Grimoire's image library (grimoire.piogino.ch) — one library for every campaign, each
-// campaign with its own set and its own titles for the pictures (Adenai's "Lady Rivea"). Listed through this app's
+// campaign with its own set; a picture's name is the same everywhere (backend/src/services/pictureNames.js). Listed through this app's
 // server with the admin key (backend/src/routes/adenaiMedia.js, which asks the Grimoire with its media key); the
 // pictures themselves through it too, since most are only for each campaign's group and an OBS browser source has no
 // password: a picture placed in a slot is served because it is in use, the thumbnails while picking carry a token

@@ -40,6 +40,7 @@ app.use('/api', apiRoutes);
 require('./services/websocketService')(io);
 require('./services/playerService').init(io);
 require('./services/musicUploads').init().catch((error) => console.error('Failed to prepare the uploaded music:', error));
+require('./services/pictureNames').init(io); // one name for a picture here and in the Grimoire
 require('./services/musicLibrary').init(io); // the library's changes to every page
 
 // Error handler

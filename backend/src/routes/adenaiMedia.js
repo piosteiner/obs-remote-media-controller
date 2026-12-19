@@ -41,7 +41,7 @@ async function usedHere(file) {
 
 router.get('/token', requireApiKey, (req, res) => res.json({ success: true, token: makeToken(), expiresIn: TOKEN_MS }));
 
-// the library for the controller (admin key): every picture with the sets it is in (each campaign's own title for it)
+// the library for the controller (admin key): every picture with the sets it is in (each campaign's caption and tags for it)
 router.get('/library', requireApiKey, async (req, res, next) => {
   try {
     const r = await fetch(`${GRIMOIRE}/api/media`, { headers: { 'X-Media-Key': process.env.ADENAI_MEDIA_KEY || '' }, signal: AbortSignal.timeout(15000) });

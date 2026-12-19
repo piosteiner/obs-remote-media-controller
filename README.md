@@ -22,7 +22,8 @@ without the players being distracted by sudden changes.
   curves so the picture never becomes see-through halfway (2 s; in a rotation up to 2.5 s). The display preloads
   the slot's quick images, so a change starts on time. The controller's preview fades the same way.
 - **Library** — upload, paste, add by URL; thumbnails; images from the **Adenai map**'s media library (search,
-  category, tags) can be picked directly and are shown from there, not copied.
+  category, tags) can be picked directly and are shown from there, not copied. A picture has **one name everywhere**:
+  renamed here, in the Grimoire or in Adenai's CMS, it is renamed in all three (within 2 minutes, at the latest).
 - **Scenes** — save and load all slots, quick images and rotations included (one scene per session).
 - **Player** — two players at once, **music** and **ambience**, each with its own queue, repeat and volume (shared by
   every device; iPhones and iPads play at their own). YouTube links and uploaded music, in sync on every device. Its library is the Grimoire's music
@@ -43,6 +44,7 @@ backend/    Express + Socket.IO (pm2: obs-remote-backend, port 3003; nginx: api.
   src/routes/          slots, scenes, images, player
   src/services/        slotState.js (what a slot holds, how a change applies), storage.js (JSON files),
                        websocketService.js (live updates), playerService.js,
+                       pictureNames.js (one name per picture, with the Grimoire),
                        musicLibrary.js (the Grimoire's section), musicUploads.js (uploads, trims)
   data/  uploads/      runtime data — on the server only, not in git
   test/                unit and API tests
